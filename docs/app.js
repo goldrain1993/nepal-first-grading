@@ -9,6 +9,7 @@ import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=
 import {renderFlexibleUpload} from './flexible-upload.mjs?v=15';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
 import {teacherReviewChoices} from './teacher-review-choices.mjs?v=1';
+import {aiStatusDisplay} from './teacher-status.mjs?v=1';
 import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=3';
 import {AREA_KEYS,LEVELS,DEFAULT_RUBRIC,escapeHtml as esc,score,verifyRubric,assertClass,activeNumbers,parseMissingNumbers,genderRangesForClass,rangesForPages,parseCsv,toCsv,mergeRosterImport} from './core.mjs?v=2';
 
@@ -34,11 +35,6 @@ function student(n,no){return state.roster.find(x=>x.classNo===Number(n)&&x.numb
 function studentName(n,no){return student(n,no)?.name||'미등록'}
 function optsClass(value,all=false){return (all?'<option value="all">전체 학급</option>':'')+state.classes.map(c=>`<option value="${c.classNo}" ${String(value)===String(c.classNo)?'selected':''}>${c.classNo}반</option>`).join('')}
 function submissionGrade(x){return x.teacherGrade?score(x.teacherGrade,x.pointsSnapshot?.rubric||state.rubric):null}
-function aiStatusDisplay(s){
- if(s.finalized&&s.aiStatus==='교사 확인 필요')return '교사 확인 완료';
- if(!s.finalized&&s.reviewDecision&&s.aiStatus==='교사 확인 필요')return '교사 평가 선택 완료';
- return s.aiStatus||'AI 미실행';
-}
 function aiStatusBadge(s){
  const value=aiStatusDisplay(s);
  return badge(['교사 확인 완료','교사 평가 선택 완료','AI 완료'].includes(value)?'success':'neutral',value);
