@@ -1,3 +1,9 @@
+// 교사가 제외한 스캔 페이지는 학생 분리 및 저장 대상에서만 제거한다.
+// 원본 파일과 페이지 판독 정보는 복원을 위해 그대로 보존한다.
+export function includedPages(pages){
+ return (Array.isArray(pages)?pages:[]).filter(p=>p.excluded!==true);
+}
+
 // 페이지 단위 학생 식별·재정렬: 첫 페이지(학번/이름)부터 다음 첫 페이지 직전까지를 1명으로 처리
 export const PAGE_ROLES=['front','data-cont','strategy','algorithm','test'];
 export const ROLE_NAMES={front:'STEP 1 첫 장(학번·이름)', 'data-cont':'STEP 1 계속',strategy:'STEP 2 전략',algorithm:'STEP 3 알고리즘',test:'STEP 4 TEST',unknown:'판별 필요'};
