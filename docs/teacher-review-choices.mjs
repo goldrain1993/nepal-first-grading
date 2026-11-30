@@ -66,3 +66,20 @@ export function teacherReviewChoices(submission,rubric){
  return {area,areaName:rubric[area].name,positive,negative,
   issue:submission.aiReviewReasons.map(String).join(' / ').slice(0,700),observed:affectedEvidence};
 }
+
+// Firestore 스냅샷은 내부 map 필드 순서가 달라질 수 있으므로
+// JSON.stringify의 삽입 순서 대신 실제 데이터 내용으로 비교한다.
+// 배열의 순서는 유지하며, 값이나 문항 근거가 바뀐 경우는 여전히 불일치로 처리한다.
+function normalizeForComparison(value){
+ if(value===null||typeof value!=='object')return value;
+ if(typeof value.toJSON==='function')return normalizeForComparison(value.toJSON());
+ if(Array.isArray(value))return value.map(normalizeForComparison);
+ const sorted={};
+ for(const key of Object.keys(value).sort()){
+  if(value[key]!==undefined)sorted[key]=normalizeForComparison(value[key]);
+ }
+ return sorted;
+}
+export function sameReviewData(a,b){
+ return JSON.stringify(normalizeForComparison(a))===JSON.stringify(normalizeForComparison(b));
+}
