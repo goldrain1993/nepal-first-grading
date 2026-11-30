@@ -8,7 +8,7 @@ import {firebaseConfig} from './firebase-config.js';
 import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=2';
 import {renderFlexibleUpload} from './flexible-upload.mjs?v=15';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
-import {teacherReviewChoices} from './teacher-review-choices.mjs?v=1';
+import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 import {aiStatusDisplay} from './teacher-status.mjs?v=1';
 import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=3';
 import {AREA_KEYS,LEVELS,DEFAULT_RUBRIC,escapeHtml as esc,score,verifyRubric,assertClass,activeNumbers,parseMissingNumbers,genderRangesForClass,rangesForPages,parseCsv,toCsv,mergeRosterImport} from './core.mjs?v=2';
@@ -441,15 +441,15 @@ async function applyTeacherReviewChoice(sub,options,type){
  const selected=options[type],title=type==='positive'?'긍정적 평가':'부정적 평가';
  const message=subFull(sub)+' · '+title+' '+selected.points.total+'점을 교사 점수로 저장합니다. 기존 교사 점수가 있다면 교체하지만 최종 확정은 별도로 진행합니다.';
  if(!await ask('교사 평가안 선택',message,'평가 선택 및 저장'))return;
- const rubric=structuredClone(state.rubric),originalCandidate=JSON.stringify(sub.aiCandidateGrade),oldTeacher=JSON.stringify(sub.teacherGrade||null),reasons=JSON.stringify(sub.aiReviewReasons);
+ const rubric=structuredClone(state.rubric),originalCandidate=sub.aiCandidateGrade,oldTeacher=sub.teacherGrade||null,reasons=sub.aiReviewReasons;
  const refDoc=doc(db,'submissions',sub.id);
  await runTransaction(db,async tx=>{
   const snap=await tx.get(refDoc);
   if(!snap.exists())throw Error('학생 답안이 없습니다.');
   const row=snap.data();
   if(row.status!=='ready'||row.finalized)throw Error('학생 점수가 이미 확정됐거나 PDF가 변경됐습니다.');
-  if(JSON.stringify(row.teacherGrade||null)!==oldTeacher)throw Error('다른 곳에서 교사 점수를 수정했습니다. 새로고침 후 다시 시도하세요.');
-  if(JSON.stringify(row.aiCandidateGrade)!==originalCandidate||JSON.stringify(row.aiReviewReasons)!==reasons)throw Error('AI 근거가 변경됐습니다. 새로고침 후 다시 시도하세요.');
+  if(!sameReviewData(row.teacherGrade||null,oldTeacher))throw Error('다른 곳에서 교사 점수를 수정했습니다. 새로고침 후 다시 시도하세요.');
+  if(!sameReviewData(row.aiCandidateGrade,originalCandidate)||!sameReviewData(row.aiReviewReasons,reasons))throw Error('저장된 AI 채점 근거가 실제로 변경됐습니다. 새로고침 후 변경된 채점 근거를 다시 확인하여 선택하세요.');
   const latest=teacherReviewChoices(row,rubric);
   if(!latest||latest.positive.points.total!==options.positive.points.total||latest.negative.points.total!==options.negative.points.total)throw Error('평가 점수 기준이 변경됐습니다.');
   const decided=latest[type];
