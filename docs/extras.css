@@ -117,3 +117,10 @@
 .review-observation{padding:10px 12px;background:#eef4fa;border-radius:8px}
 .review-observation .thin-note{margin:6px 0 0}
 @media(max-width:800px){.review-choice-grid{grid-template-columns:1fr}}
+
+/* 수동 제외한 페이지는 확인 표에 남겨두고 저장·AI 처리에서만 제외한다. */
+.flexible-page-table tr.page-excluded{background:#f1f5f9!important;color:#64748b}
+.flexible-page-table tr.page-excluded .scan-thumb{opacity:.55;filter:grayscale(1)}
+.flexible-page-table tr.page-excluded .page-ai-reason{color:#475569;font-weight:600}
+.flexible-page-table .fu-toggle-exclude{white-space:nowrap;padding:7px 10px;font-size:12px;min-width:78px}
+.flexible-page-table tr.page-excluded .fu-toggle-exclude{background:#e0eafa;border-color:#a9bddd;color:#244f91}
