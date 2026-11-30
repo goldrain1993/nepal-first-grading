@@ -519,7 +519,7 @@ export function renderFlexibleUpload(ctx){
    p.excluded=!restore;
    draftConfirmed=false;el('fuConfirm').checked=false;
    drawPageRows();persistProgress();
-   report(p.fileName+' '+p.pageNo+'쪽을 +(restore?'복원했습니다.':'저장 대상에서 제외했습니다.')+
+   report(p.fileName+' '+p.pageNo+'쪽을 '+(restore?'복원했습니다.':'저장 대상에서 제외했습니다.')+
     ' PDF 원본은 변경되지 않으며, 저장 전에 학생별 페이지 구성을 다시 확인하세요.');
   });
   el('fuPageRows').querySelectorAll('[data-preview]').forEach(img=>img.onclick=()=>safe(async()=>{
