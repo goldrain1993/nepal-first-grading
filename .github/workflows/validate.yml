@@ -30,11 +30,15 @@ jobs:
           node --check functions/grading-validation.js
           node --check docs/ai-grading-batch.mjs
           node --check docs/teacher-review-choices.mjs
+          node --check docs/teacher-status.mjs
+          node --check docs/bulk-finalize.mjs
       - name: AI evidence and selected-student grading tests
         run: |
           node tests/grading-validation.cjs
           node tests/ai-grading-batch.mjs
           node tests/teacher-review-choices.mjs
+          node tests/teacher-status.mjs
+          node tests/bulk-finalize.mjs
       - name: Excel roster and PDF assignment tests
         run: node tests/smoke.mjs
       - name: Variable pages and grading rules
