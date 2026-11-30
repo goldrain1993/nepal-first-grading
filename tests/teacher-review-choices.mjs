@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DEFAULT_RUBRIC} from '../docs/core.mjs';
-import {teacherReviewChoices} from '../docs/teacher-review-choices.mjs';
+import {teacherReviewChoices,sameReviewData} from '../docs/teacher-review-choices.mjs';
 
 const grade={
  data:{level:'중상',reason:'선정한 센서와 홍수 O/X 사례를 비교하고 반례를 설명했지만 결론이 간결함'},
@@ -44,3 +44,17 @@ for(const variant of [
  assert.equal(teacherReviewChoices({...base,...variant},DEFAULT_RUBRIC),null);
 }
 console.log('통과: 실제 평가수준의 긍·부정 두 선택지 5점 차이, 원본누락·다영역·확정 차단');
+
+const reorderedGrade={
+ algorithm:{reason:grade.algorithm.reason,level:grade.algorithm.level},
+ data:{reason:grade.data.reason,level:grade.data.level},
+ strategy:{reason:grade.strategy.reason,level:grade.strategy.level}
+};
+assert.equal(sameReviewData(grade,reorderedGrade),true,'Firestore 필드 순서만 다르면 같아야 한다');
+assert.equal(sameReviewData(base.aiReviewReasons,[...base.aiReviewReasons]),true);
+const changedGrade=structuredClone(reorderedGrade);
+changedGrade.algorithm.level='상';
+assert.equal(sameReviewData(grade,changedGrade),false,'실제 성취수준 변경은 감지해야 한다');
+assert.equal(sameReviewData(base.aiReviewReasons,['다른 판독 근거']),false,'판독 근거 변경은 감지해야 한다');
+assert.equal(sameReviewData([1,2],[2,1]),false,'배열 순서는 보호해야 한다');
+console.log('통과: 필드 순서 차이는 허용, 실제 점수·AI 근거 변경은 차단');
