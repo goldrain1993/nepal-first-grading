@@ -2,7 +2,7 @@ import {doc,writeBatch,updateDoc,deleteDoc,serverTimestamp} from 'https://www.gs
 import {ref,uploadBytes,deleteObject} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import {httpsCallable} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import {activeNumbers,escapeHtml as esc} from './core.mjs?v=2';
-import {PAGE_ROLES,ROLE_NAMES,inferPageRole,applyVisualPageResult,groupPages,recognizedStudentNumber} from './page-grouping.mjs?v=4';
+import {PAGE_ROLES,ROLE_NAMES,inferPageRole,applyVisualPageResult,groupPages,recognizedStudentNumber,includedPages} from './page-grouping.mjs?v=5';
 import {readUploadDraft,storeUploadFiles,storeUploadProgress,clearUploadDraft} from './upload-draft.mjs';
 
 let session=null;
@@ -61,9 +61,9 @@ export function renderFlexibleUpload(ctx){
  '<div id="fuAiProgressDetail" class="pdf-ai-progress-detail">스캔 PDF는 AI가 인쇄 문항과 레이아웃으로 STEP을 판별합니다.</div>'+
  '<button type="button" class="btn secondary" id="fuRetryVisual" disabled>남은 미판별 페이지 AI 분석 계속</button>'+
  '</div>'+
- '<p class="thin-note">인쇄된 STEP 제목·문항 및 페이지 구조로 AI가 구분합니다. <strong>높음: 자동 분류 / 보통: 확인 권장 / 낮음: 판별 필요</strong>. 학생별 순서·학번·이름은 저장 전 최종 확인하세요.</p>'+ 
+ '<p class="thin-note">인쇄된 STEP 제목·문항 및 페이지 구조로 AI가 구분합니다. <strong>높음: 자동 분류 / 보통: 확인 권장 / 낮음: 판별 필요</strong>. 불필요한 페이지는 행 오른쪽의 [삭제(제외)]로 빼고, [복원]으로 되돌릴 수 있습니다. 원본 PDF는 변경되지 않습니다.</p>'+ 
  '<label class="mini-check pdf-review-toggle"><input type="checkbox" id="fuOnlyNeedsReview"> 판별 필요·보통 신뢰도 페이지만 보기</label>'+
- '<div class="table-wrap"><table class="small-table flexible-page-table"><thead><tr><th>원본 페이지</th><th>미리보기</th><th>새 학생 시작</th><th>STEP 구분</th><th>판독 메모</th></tr></thead><tbody id="fuPageRows"></tbody></table></div>'+
+ '<div class="table-wrap"><table class="small-table flexible-page-table"><thead><tr><th>원본 페이지</th><th>미리보기</th><th>새 학생 시작</th><th>STEP 구분</th><th>판독 메모</th><th>페이지 관리</th></tr></thead><tbody id="fuPageRows"></tbody></table></div>'+
  '<div class="notice" id="fuGroupSummary"></div>'+
  '<label class="identity-check"><input id="fuConfirm" type="checkbox"> 원본 첫 장의 학번·이름과 학생별 페이지 범위·정렬 결과를 확인했습니다. 업로드 후 채점 화면에서도 첫 장을 다시 확인하겠습니다.</label>'+
  '<p class="help-text">이 단계에서는 학생별 PDF만 저장합니다. AI 채점은 저장 완료 후 [채점 현황]에서 별도로 실행합니다.</p>'+ 
@@ -111,7 +111,7 @@ export function renderFlexibleUpload(ctx){
   return {classNo:selectedClassNo,confirmed:draftConfirmed,
    autoVision:draftAutoVision,
    pages:session?.pages.map(p=>({
-    fileIndex:selectedFiles.indexOf(p.file),pageNo:p.pageNo,role:p.role,start:p.start,
+    fileIndex:selectedFiles.indexOf(p.file),pageNo:p.pageNo,role:p.role,start:p.start,excluded:p.excluded===true,
     needsVisual:p.needsVisual,visualChecked:p.visualChecked,manualEdited:p.manualEdited,
     confidence:p.confidence,detected:p.detected,aiRole:p.aiRole||'',
     recognizedNo:p.recognizedNo||'',recognizedName:p.recognizedName||''
@@ -245,7 +245,8 @@ export function renderFlexibleUpload(ctx){
    if(!cur)throw Error('학급을 선택하세요.');
    const active=new Set(targetNumbers());
    const registered=state.roster.filter(x=>x.classNo===cur.classNo&&active.has(x.number)).sort((a,b)=>a.number-b.number);
-   const rawGroups=groupPages(session.pages);
+   const selectedPages=includedPages(session.pages);
+    const rawGroups=groupPages(selectedPages);
    session.assignByStart??={};session.manualByStart??={};
    const used=new Set(),duplicates=[],unassigned=[],missing=[];
    const summaries=rawGroups.map((g,i)=>{
@@ -273,7 +274,7 @@ export function renderFlexibleUpload(ctx){
    }).join('');
    const assignedNumbers=rawGroups.map(g=>Number(session.assignByStart[String(session.pages.indexOf(g.pages[0]))])||0);
    const allValid=!unassigned.length&&!duplicates.length&&!missing.length;
-   session.groups=allValid?groupPages(session.pages,assignedNumbers):null;
+   session.groups=allValid?groupPages(selectedPages,assignedNumbers):null;
    const blockers=[];
    if(unassigned.length)blockers.push('학생 번호 미지정 '+unassigned.length+'명 (PDF 학생 순서 '+unassigned.join(', ')+')');
    if(duplicates.length)blockers.push('학생 번호 중복: '+[...new Set(duplicates)].join(', ')+'번');
@@ -288,7 +289,7 @@ export function renderFlexibleUpload(ctx){
    const notice=unassigned.length?' · 번호 미확인 '+unassigned.length+'명':'';
    const duplicateNotice=duplicates.length?' · 중복 번호 '+[...new Set(duplicates)].join(', ')+'번':'';
    const invalidNotice=missing.length?' · 등록되지 않은 번호 '+[...new Set(missing)].join(', ')+'번':'';
-   el('fuGroupSummary').innerHTML='<strong>PDF에서 학생 '+rawGroups.length+'명 분리 · '+session.pages.length+'장'+notice+duplicateNotice+invalidNotice+'</strong>'+
+   el('fuGroupSummary').innerHTML='<strong>PDF에서 학생 '+rawGroups.length+'명 분리 · 저장할 '+selectedPages.length+'장 / 제외 '+(session.pages.length-selectedPages.length)+'장'+notice+duplicateNotice+invalidNotice+'</strong>'+
     '<p>각 학생 첫 장의 학번·이름을 확인하고 아래 번호를 선택하세요. 반 전체 학생을 모두 포함할 필요는 없습니다. 번호가 확인되어야 저장할 수 있습니다.</p>'+
     '<div class="table-wrap"><table class="small-table"><thead><tr><th>순서</th><th>몇 번 학생 자료인가요?</th><th>장수</th><th>정렬된 원본 페이지</th><th>누락된 STEP</th></tr></thead><tbody>'+summaries+'</tbody></table></div>';
    el('fuGroupSummary').querySelectorAll('[data-group-number]').forEach(input=>input.onchange=()=>{
@@ -310,7 +311,7 @@ export function renderFlexibleUpload(ctx){
 
  function updateAiProgress(phase='idle',message=''){
   if(!session)return;
-  const pages=session.pages;
+  const pages=includedPages(session.pages);
   const total=pages.filter(p=>p.needsVisual).length;
   const done=pages.filter(p=>p.needsVisual&&p.visualChecked).length;
   const pending=pages.filter(p=>p.needsVisual&&!p.visualChecked&&!p.manualEdited).length;
@@ -357,7 +358,7 @@ export function renderFlexibleUpload(ctx){
   if(!session||!el('fuPageRows'))return;
   el('fuPageRows').querySelectorAll('tr[data-page-index]').forEach(row=>{
    const p=session.pages[Number(row.dataset.pageIndex)];
-   row.hidden=!!only&&p.role!=='unknown'&&p.confidence!=='보통'&&p.confidence!=='낮음';
+   row.hidden=!!only&&!p.excluded&&p.role!=='unknown'&&p.confidence!=='보통'&&p.confidence!=='낮음';
   });
  }
  async function runVisualClassification(retryUncertain=false){
@@ -365,8 +366,8 @@ export function renderFlexibleUpload(ctx){
   if(visualBusy)throw Error('AI 페이지 판별이 이미 진행 중입니다.');
   // 성공·실패를 막론하고 이전에 AI 응답을 받은 페이지는 재호출하지 않는다.
   // 다만 교사가 명시적으로 재판별을 요청했고 미처리 페이지가 없을 때만 낮은 신뢰도를 재분석한다.
-  const pending=session.pages.filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked);
-  const candidates=pending.length?pending:retryUncertain?session.pages.filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown'):[];
+  const pending=includedPages(session.pages).filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked);
+  const candidates=pending.length?pending:retryUncertain?includedPages(session.pages).filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown'):[];
   if(!candidates.length){
    report('미처리 페이지가 없습니다. AI 결과가 불확실하면 직접 재판별 버튼을 누르세요.');
    updateAiProgress('done');
@@ -529,8 +530,8 @@ export function renderFlexibleUpload(ctx){
  el('fuRetryVisual').onclick=()=>safe(async()=>{
   if(!aiServerReady)throw Error('먼저 상단의 AI 서버 연결 점검을 통과해야 합니다.');
   if(!session)throw Error('먼저 PDF 장별 분석을 실행하세요.');
-  const pendingCount=session.pages.filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked).length;
-  const n=pendingCount||session.pages.filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown').length;
+  const pendingCount=includedPages(session.pages).filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked).length;
+  const n=pendingCount||includedPages(session.pages).filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown').length;
   if(!n){report('추가 AI 분류가 필요한 페이지가 없습니다.');return;}
   if(!await ask('남은 페이지 AI 자동 판별',
    '미판별·불확실 '+n+'쪽의 이미지를 외부 OpenAI API로 전송합니다. 개인정보 외부 전송·API 비용 발생을 확인하고 허용합니까?',
@@ -614,14 +615,14 @@ export function renderFlexibleUpload(ctx){
    if(el('fuClass'))el('fuClass').disabled=false;
    if(el('fuAiScan'))el('fuAiScan').disabled=!session;
    const retry=el('fuRetryVisual');
-   if(retry)retry.disabled=!session?.pages.some(p=>!p.manualEdited&&(p.role==='unknown'||((p.needsVisual||p.confidence==='보통')&&!p.visualChecked)));
+   if(retry)retry.disabled=!session?.pages.some(p=>!p.excluded&&!p.manualEdited&&(p.role==='unknown'||((p.needsVisual||p.confidence==='보통')&&!p.visualChecked)));
   }
  });
  el('fuAiScan').onclick=()=>safe(async()=>{
   if(!aiServerReady)throw Error('AI 서버 연결 점검을 먼저 통과해야 합니다. PDF 이미지 전송은 시작되지 않았습니다.');
   if(!session)throw Error('PDF 장별 분석부터 실행하세요.');
-  const pendingCount=session.pages.filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked).length;
-  const n=pendingCount||session.pages.filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown').length;
+  const pendingCount=includedPages(session.pages).filter(p=>!p.manualEdited&&p.needsVisual&&!p.visualChecked).length;
+  const n=pendingCount||includedPages(session.pages).filter(p=>!p.manualEdited&&p.visualChecked&&p.role==='unknown').length;
   if(!n){report('AI가 판독할 미확인 페이지가 없습니다. 보통/낮음 결과를 재검토하려면 해당 STEP을 직접 확인해 주세요.');return;}
   if(!await ask('AI 스캔 페이지 판별',
     '확인되지 않은 '+n+'쪽의 이미지(학번·이름·필기 포함)가 외부 OpenAI API로 전송되며 비용이 발생할 수 있습니다. 학교 개인정보·보안 지침에 따라 이용이 허용되는지 확인했습니까?',
@@ -643,7 +644,7 @@ export function renderFlexibleUpload(ctx){
   }
   const labels=groups.map(g=>g.number+'번 '+(state.roster.find(st=>st.classNo===cls&&st.number===g.number)?.name||'미등록')).join(', ');
   if(!await ask('몇 번 학생 자료가 맞습니까?',
-   cls+'반 '+groups.length+'명 · '+session.pages.length+'쪽. 저장할 학생: '+labels+
+   cls+'반 '+groups.length+'명 · 저장할 '+includedPages(session.pages).length+'쪽 · 제외한 '+(session.pages.length-includedPages(session.pages).length)+'쪽. 저장할 학생: '+labels+
    ' · 학생 번호와 첫 장 학번·이름을 확인했습니까? 해당 학생만 저장하며 나머지 반 학생은 변경되지 않습니다.','맞습니다 · PDF 저장'))return;
   el('fuUpload').disabled=true;
   const ids=groups.map(()=>crypto.randomUUID()),batchId=crypto.randomUUID();
