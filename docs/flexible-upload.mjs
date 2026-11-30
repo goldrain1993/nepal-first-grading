@@ -165,9 +165,9 @@ export function renderFlexibleUpload(ctx){
    renderFileList();updateExpected();
    if(session){
     drawPageRows(true);el('fuAiScan').disabled=false;
-    updateAiProgress(session.pages.every(p=>!p.needsVisual||p.visualChecked)?'done':'idle','이전에 판별한 결과를 복원했습니다.');
+    updateAiProgress(session.pages.every(p=>p.excluded||!p.needsVisual||p.visualChecked)?'done':'idle','이전에 판별한 결과를 복원했습니다.');
    }
-   if(el('fuDraftStatus'))el('fuDraftStatus').textContent='✓ 이전 작업 복원: PDF '+selectedFiles.length+'개'+(session?' · AI 판별 '+session.pages.filter(p=>p.visualChecked).length+'/'+session.pages.length+'쪽':'')+'.';
+   if(el('fuDraftStatus'))el('fuDraftStatus').textContent='✓ 이전 작업 복원: PDF '+selectedFiles.length+'개'+(session?' · AI 판별 '+includedPages(session.pages).filter(p=>p.visualChecked).length+'/'+includedPages(session.pages).length+'쪽':'')+'.';
   }catch(e){
    console.error('PDF 임시 작업 복원 실패',e);
    if(el('fuDraftStatus'))el('fuDraftStatus').textContent='이전 작업 복원 실패: '+e.message+' · 임시 자료를 삭제한 후 다시 선택할 수 있습니다.';
@@ -470,6 +470,7 @@ export function renderFlexibleUpload(ctx){
   }finally{
    visualBusy=false;
    if(!wasAnalyzing)analysisBusy=false;
+   if(!analysisBusy)drawPageRows(true);
    if(stopBtn){stopBtn.hidden=true;stopBtn.disabled=true;}
    if(scanBtn)scanBtn.disabled=!session;
    for(const id of ['fuInspect','fuFiles','fuClass']){
@@ -518,7 +519,7 @@ export function renderFlexibleUpload(ctx){
    p.excluded=!restore;
    draftConfirmed=false;el('fuConfirm').checked=false;
    drawPageRows();persistProgress();
-   report(esc(p.fileName)+' '+p.pageNo+'쪽을 '+(restore?'복원했습니다.':'저장 대상에서 제외했습니다.')+
+   report(p.fileName+' '+p.pageNo+'쪽을 +(restore?'복원했습니다.':'저장 대상에서 제외했습니다.')+
     ' PDF 원본은 변경되지 않으며, 저장 전에 학생별 페이지 구성을 다시 확인하세요.');
   });
   el('fuPageRows').querySelectorAll('[data-preview]').forEach(img=>img.onclick=()=>safe(async()=>{
@@ -617,7 +618,7 @@ export function renderFlexibleUpload(ctx){
    }
    session={pages,groups:null,assignByStart:{},manualByStart:{}};
    drawPageRows();persistProgress();el('fuAiScan').disabled=false;
-   const n=pages.filter(p=>p.needsVisual).length;
+   const n=includedPages(pages).filter(p=>p.needsVisual).length;
    report('PDF '+files.length+'개 · 총 '+pages.length+'쪽의 미리보기를 생성했습니다. AI 이미지 분류 대상 '+n+'쪽.');
    if(n&&el('fuAutoVision').checked&&!aiServerReady){
     report('PDF '+pages.length+'쪽의 미리보기 준비 완료. AI 서버 연결 점검에 통과하지 않아 이미지 자동 전송을 시작하지 않았습니다. 상단 [AI 서버 연결 점검]을 먼저 실행한 뒤, 아래 [남은 미판별 페이지 AI 분석 계속]을 누르세요.');
@@ -634,6 +635,7 @@ export function renderFlexibleUpload(ctx){
    else report('PDF '+files.length+'개, '+pages.length+'쪽 · 인쇄된 STEP 문항을 텍스트에서 모두 구분했습니다. 아래 학생별 분리 결과를 확인하세요.');
   }catch(error){report((session?'AI 자동 판별 실패: ':'PDF 장별 분석 실패: ')+(error?.message||String(error)));throw error;}
   finally{analysisBusy=false;el('fuInspect').disabled=false;picker.disabled=false;
+   if(session)drawPageRows(true);
    if(el('fuClass'))el('fuClass').disabled=false;
    if(el('fuAiScan'))el('fuAiScan').disabled=!session;
    const retry=el('fuRetryVisual');
@@ -736,7 +738,7 @@ export function renderFlexibleUpload(ctx){
  if(session){
   drawPageRows(true);
   el('fuAiScan').disabled=false;
-  updateAiProgress(session.pages.every(p=>!p.needsVisual||p.visualChecked)?'done':'idle','기존 AI 판별 작업을 유지했습니다.');
+  updateAiProgress(session.pages.every(p=>p.excluded||!p.needsVisual||p.visualChecked)?'done':'idle','기존 AI 판별 작업을 유지했습니다.');
   report('이전 PDF 작업이 유지되어 있습니다. 페이지·학생 번호를 확인한 후 저장할 수 있습니다.');
  }else if(selectedFiles.length){
   report('이전에 선택한 PDF '+selectedFiles.length+'개를 유지했습니다. 장별 분석을 계속 진행할 수 있습니다.');
