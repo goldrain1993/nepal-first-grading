@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {inferPageRole,applyVisualPageResult,groupPages,recognizedStudentNumber} from '../docs/page-grouping.mjs';
+import {inferPageRole,applyVisualPageResult,groupPages,recognizedStudentNumber,includedPages} from '../docs/page-grouping.mjs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const {TEST_SETS,testValueCheck}=require('../functions/test-rules.js');
@@ -61,6 +61,30 @@ assert.throws(()=>groupPages([{start:true,role:'front'},...Array.from({length:5}
 assert.throws(()=>groupPages([{start:true,role:'front'},{start:false,role:'unknown'}],[1]),/STEP/);
 assert.throws(()=>groupPages([{start:true,role:'front'},{start:false,role:'test'},{start:false,role:'test'}],[1]),/중복/);
 assert.throws(()=>groupPages([{start:true,role:'front'},{start:false,role:'test'}],[1,2]),/학생 1명과 선택한 학생 2명/);
+
+// 교사가 불필요한 스캔 페이지를 제외하면 그룹/저장 PDF 구성에는 포함하지 않는다.
+const scanned=[
+ {role:'front',start:true,pageNo:119},
+ {role:'strategy',start:false,pageNo:120},
+ {role:'unknown',start:false,pageNo:121,excluded:true},
+ {role:'front',start:true,pageNo:122},
+ {role:'test',start:false,pageNo:123}
+];
+assert.deepEqual(includedPages(scanned).map(p=>p.pageNo),[119,120,122,123]);
+assert.deepEqual(groupPages(includedPages(scanned),[1,2]).map(g=>g.pages.map(p=>p.pageNo)),[[119,120],[122,123]]);
+// 복원하면 아직 STEP을 지정하지 않은 장이므로 다시 확인을 요청해야 한다.
+scanned[2].excluded=false;
+assert.equal(includedPages(scanned).length,5);
+assert.throws(()=>groupPages(includedPages(scanned)),/STEP/);
+// 다시 제외해도 원본 페이지의 역할/번호는 그대로 유지된다.
+scanned[2].excluded=true;
+assert.equal(scanned[2].pageNo,121);
+assert.equal(scanned[2].role,'unknown');
+assert.deepEqual(includedPages(scanned).map(p=>p.pageNo),[119,120,122,123]);
+assert.equal(includedPages(scanned.map(p=>({...p,excluded:true}))).length,0);
+// 불필요한 첫 장을 제외해도 실제 첫 장을 대상으로 필수 검증을 수행한다.
+assert.throws(()=>groupPages(includedPages([{role:'front',start:true,excluded:true},{role:'test',start:false}])),/첫 페이지/);
+
 assert.equal(Object.keys(TEST_SETS).length,6);
 for(let t=1;t<=6;t++){
  assert.equal(testValueCheck('TEST'+t,'수위',t).valid,true);
