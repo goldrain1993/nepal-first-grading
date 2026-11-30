@@ -61,9 +61,9 @@ export function renderFlexibleUpload(ctx){
  '<div id="fuAiProgressDetail" class="pdf-ai-progress-detail">스캔 PDF는 AI가 인쇄 문항과 레이아웃으로 STEP을 판별합니다.</div>'+
  '<button type="button" class="btn secondary" id="fuRetryVisual" disabled>남은 미판별 페이지 AI 분석 계속</button>'+
  '</div>'+
- '<p class="thin-note">인쇄된 STEP 제목·문항 및 페이지 구조로 AI가 구분합니다. <strong>높음: 자동 분류 / 보통: 확인 권장 / 낮음: 판별 필요</strong>. 불필요한 페이지는 행 오른쪽의 [삭제(제외)]로 빼고, [복원]으로 되돌릴 수 있습니다. 원본 PDF는 변경되지 않습니다.</p>'+ 
+ '<p class="thin-note">인쇄된 STEP 제목·문항 및 페이지 구조로 AI가 구분합니다. <strong>높음: 자동 분류 / 보통: 확인 권장 / 낮음: 판별 필요</strong>. 불필요한 페이지는 원본 페이지 번호 아래의 [페이지 삭제]로 빼고, [복원]으로 되돌릴 수 있습니다. 원본 PDF는 변경되지 않습니다.</p>'+ 
  '<label class="mini-check pdf-review-toggle"><input type="checkbox" id="fuOnlyNeedsReview"> 판별 필요·보통 신뢰도 페이지만 보기</label>'+
- '<div class="table-wrap"><table class="small-table flexible-page-table"><thead><tr><th>원본 페이지</th><th>미리보기</th><th>새 학생 시작</th><th>STEP 구분</th><th>판독 메모</th><th>페이지 관리</th></tr></thead><tbody id="fuPageRows"></tbody></table></div>'+
+ '<div class="table-wrap"><table class="small-table flexible-page-table"><thead><tr><th>원본 페이지</th><th>미리보기</th><th>새 학생 시작</th><th>STEP 구분</th><th>판독 메모</th></tr></thead><tbody id="fuPageRows"></tbody></table></div>'+
  '<div class="notice" id="fuGroupSummary"></div>'+
  '<label class="identity-check"><input id="fuConfirm" type="checkbox"> 원본 첫 장의 학번·이름과 학생별 페이지 범위·정렬 결과를 확인했습니다. 업로드 후 채점 화면에서도 첫 장을 다시 확인하겠습니다.</label>'+
  '<p class="help-text">이 단계에서는 학생별 PDF만 저장합니다. AI 채점은 저장 완료 후 [채점 현황]에서 별도로 실행합니다.</p>'+ 
@@ -490,12 +490,13 @@ export function renderFlexibleUpload(ctx){
    const rowClass=(p.confidence==='높음'?'page-ai-high':p.confidence==='보통'?'page-ai-medium':p.visualChecked&&p.role==='unknown'?'page-ai-unknown':p.role==='unknown'?'page-ai-waiting':'')+(removed?' page-excluded':'');
    const locked=removed||processing?' disabled':'';
    const note=removed?'PDF 저장에서 제외됨 · [복원]을 누르면 다시 포함됩니다.':p.detected||'직접 확인 필요';
-   return '<tr data-page-index="'+i+'" class="'+rowClass+'"><td><strong>'+(i+1)+'</strong><small>'+esc(p.fileName)+' · '+p.pageNo+'쪽</small></td>'+
+   const toggle='<button type="button" title="원본 PDF는 유지하고 저장될 학생 답안에서만 제외합니다" class="btn secondary fu-toggle-exclude" data-page-exclude="'+i+'"'+(processing?' disabled':'')+' aria-label="'+(i+1)+'번 페이지 '+(removed?'복원':'삭제하여 저장 대상에서 제외')+'">'+(removed?'복원':'페이지 삭제')+'</button>';
+   return '<tr data-page-index="'+i+'" class="'+rowClass+'"><td><strong>'+(i+1)+'</strong><small>'+esc(p.fileName)+' · '+p.pageNo+'쪽</small>'+toggle+'</td>'+
     '<td><img class="scan-thumb" data-preview="'+i+'" src="'+p.thumb+'" alt="PDF '+(i+1)+'쪽 미리보기" title="클릭하여 확대"></td>'+
     '<td><input type="checkbox" data-start="'+i+'"'+(p.start?' checked':'')+locked+'></td>'+
     '<td><select data-role="'+i+'" class="control"'+locked+'>'+roleOptions(p.role)+'</select></td>'+
     '<td><span class="page-ai-tag '+(removed?'is-unknown':p.manualEdited?'is-text':p.visualChecked?(p.confidence==='높음'?'is-high':p.confidence==='보통'?'is-medium':'is-unknown'):p.role==='unknown'?'is-waiting':'is-text')+'">'+esc(removed?'교사 제외':p.manualEdited?'교사 지정':p.visualChecked?(p.confidence==='높음'?'AI 높음':p.confidence==='보통'?'AI 보통':'AI 불확실'):p.role==='unknown'?'AI 분석 대기':'텍스트 판별')+'</span><small class="page-ai-reason">'+esc(note)+'</small></td>'+
-    '<td><button type="button" class="btn secondary fu-toggle-exclude" data-page-exclude="'+i+'"'+(processing?' disabled':'')+' aria-label="'+(i+1)+'번 페이지 '+(removed?'복원':'삭제하여 저장 대상에서 제외')+'">'+(removed?'복원':'삭제(제외)')+'</button></td></tr>';
+    '</tr>';
   }).join('');
   el('fuPageRows').querySelectorAll('[data-start]').forEach(input=>input.onchange=()=>{
    const p=session.pages[Number(input.dataset.start)];
