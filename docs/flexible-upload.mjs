@@ -246,6 +246,7 @@ export function renderFlexibleUpload(ctx){
    const active=new Set(targetNumbers());
    const registered=state.roster.filter(x=>x.classNo===cur.classNo&&active.has(x.number)).sort((a,b)=>a.number-b.number);
    const selectedPages=includedPages(session.pages);
+    if(!selectedPages.length)throw Error('모든 페이지가 제외됐습니다. 저장할 페이지를 하나 이상 복원하세요.');
     const rawGroups=groupPages(selectedPages);
    session.assignByStart??={};session.manualByStart??={};
    const used=new Set(),duplicates=[],unassigned=[],missing=[];
@@ -482,22 +483,43 @@ export function renderFlexibleUpload(ctx){
   el('fuReview').hidden=false;
   if(!preserveConfirmed)draftConfirmed=false;
   el('fuConfirm').checked=draftConfirmed;
-  el('fuPageRows').innerHTML=session.pages.map((p,i)=>
-   '<tr data-page-index="'+i+'" class="'+(p.confidence==='높음'?'page-ai-high':p.confidence==='보통'?'page-ai-medium':p.visualChecked&&p.role==='unknown'?'page-ai-unknown':p.role==='unknown'?'page-ai-waiting':'')+'"><td><strong>'+(i+1)+'</strong><small>'+esc(p.fileName)+' · '+p.pageNo+'쪽</small></td>'+
-   '<td><img class="scan-thumb" data-preview="'+i+'" src="'+p.thumb+'" alt="PDF '+(i+1)+'쪽 미리보기" title="클릭하여 확대"></td>'+
-   '<td><input type="checkbox" data-start="'+i+'"'+(p.start?' checked':'')+'></td>'+
-   '<td><select data-role="'+i+'" class="control">'+roleOptions(p.role)+'</select></td>'+
-   '<td><span class="page-ai-tag '+(p.manualEdited?'is-text':p.visualChecked?(p.confidence==='높음'?'is-high':p.confidence==='보통'?'is-medium':'is-unknown'):p.role==='unknown'?'is-waiting':'is-text')+'">'+esc(p.manualEdited?'교사 지정':p.visualChecked?(p.confidence==='높음'?'AI 높음':p.confidence==='보통'?'AI 보통':'AI 불확실'):p.role==='unknown'?'AI 분석 대기':'텍스트 판별')+'</span><small class="page-ai-reason">'+esc(p.detected||'직접 확인 필요')+'</small></td></tr>').join('');
+  const processing=analysisBusy||visualBusy;
+  el('fuPageRows').innerHTML=session.pages.map((p,i)=>{
+   const removed=p.excluded===true;
+   const rowClass=(p.confidence==='높음'?'page-ai-high':p.confidence==='보통'?'page-ai-medium':p.visualChecked&&p.role==='unknown'?'page-ai-unknown':p.role==='unknown'?'page-ai-waiting':'')+(removed?' page-excluded':'');
+   const locked=removed||processing?' disabled':'';
+   const note=removed?'PDF 저장에서 제외됨 · [복원]을 누르면 다시 포함됩니다.':p.detected||'직접 확인 필요';
+   return '<tr data-page-index="'+i+'" class="'+rowClass+'"><td><strong>'+(i+1)+'</strong><small>'+esc(p.fileName)+' · '+p.pageNo+'쪽</small></td>'+
+    '<td><img class="scan-thumb" data-preview="'+i+'" src="'+p.thumb+'" alt="PDF '+(i+1)+'쪽 미리보기" title="클릭하여 확대"></td>'+
+    '<td><input type="checkbox" data-start="'+i+'"'+(p.start?' checked':'')+locked+'></td>'+
+    '<td><select data-role="'+i+'" class="control"'+locked+'>'+roleOptions(p.role)+'</select></td>'+
+    '<td><span class="page-ai-tag '+(removed?'is-unknown':p.manualEdited?'is-text':p.visualChecked?(p.confidence==='높음'?'is-high':p.confidence==='보통'?'is-medium':'is-unknown'):p.role==='unknown'?'is-waiting':'is-text')+'">'+esc(removed?'교사 제외':p.manualEdited?'교사 지정':p.visualChecked?(p.confidence==='높음'?'AI 높음':p.confidence==='보통'?'AI 보통':'AI 불확실'):p.role==='unknown'?'AI 분석 대기':'텍스트 판별')+'</span><small class="page-ai-reason">'+esc(note)+'</small></td>'+
+    '<td><button type="button" class="btn secondary fu-toggle-exclude" data-page-exclude="'+i+'"'+(processing?' disabled':'')+' aria-label="'+(i+1)+'번 페이지 '+(removed?'복원':'삭제하여 저장 대상에서 제외')+'">'+(removed?'복원':'삭제(제외)')+'</button></td></tr>';
+  }).join('');
   el('fuPageRows').querySelectorAll('[data-start]').forEach(input=>input.onchange=()=>{
-   const p=session.pages[Number(input.dataset.start)];p.start=input.checked;
+   const p=session.pages[Number(input.dataset.start)];
+   if(p.excluded||analysisBusy||visualBusy)return;
+   p.start=input.checked;
    if(p.start)p.role='front';else if(p.role==='front')p.role='unknown';
    p.manualEdited=true;p.detected='교사가 직접 페이지 시작을 수정함';p.confidence='교사';
    el('fuConfirm').checked=false;drawPageRows();persistProgress();
   });
   el('fuPageRows').querySelectorAll('[data-role]').forEach(input=>input.onchange=()=>{
-   const p=session.pages[Number(input.dataset.role)];p.role=input.value;p.start=p.role==='front';
+   const p=session.pages[Number(input.dataset.role)];
+   if(p.excluded||analysisBusy||visualBusy)return;
+   p.role=input.value;p.start=p.role==='front';
    p.manualEdited=true;p.detected='교사가 직접 STEP을 지정함';p.confidence='교사';
    el('fuConfirm').checked=false;drawPageRows();persistProgress();
+  });
+  el('fuPageRows').querySelectorAll('[data-page-exclude]').forEach(btn=>btn.onclick=()=>{
+   if(analysisBusy||visualBusy){toast('AI 페이지 판별이 끝난 후 페이지를 제외하거나 복원할 수 있습니다.',true);return;}
+   const p=session.pages[Number(btn.dataset.pageExclude)];
+   const restore=p.excluded===true;
+   p.excluded=!restore;
+   draftConfirmed=false;el('fuConfirm').checked=false;
+   drawPageRows();persistProgress();
+   report(esc(p.fileName)+' '+p.pageNo+'쪽을 '+(restore?'복원했습니다.':'저장 대상에서 제외했습니다.')+
+    ' PDF 원본은 변경되지 않으며, 저장 전에 학생별 페이지 구성을 다시 확인하세요.');
   });
   el('fuPageRows').querySelectorAll('[data-preview]').forEach(img=>img.onclick=()=>safe(async()=>{
    const p=session.pages[Number(img.dataset.preview)];
