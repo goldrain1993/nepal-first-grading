@@ -124,3 +124,5 @@
 .flexible-page-table tr.page-excluded .page-ai-reason{color:#475569;font-weight:600}
 .flexible-page-table .fu-toggle-exclude{white-space:nowrap;padding:7px 10px;font-size:12px;min-width:78px}
 .flexible-page-table tr.page-excluded .fu-toggle-exclude{background:#e0eafa;border-color:#a9bddd;color:#244f91}
+
+.flexible-page-table td:first-child .fu-toggle-exclude{display:block;margin-top:8px;padding:6px 8px;max-width:115px}
