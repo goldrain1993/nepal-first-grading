@@ -671,70 +671,81 @@ export function renderFlexibleUpload(ctx){
   await runVisualClassification(true);
  });
  el('fuUpload').onclick=()=>safe(async()=>{
-  if(!session?.groups||!el('fuConfirm').checked)throw Error('각 학생 번호를 확인하고 확인 체크를 완료하세요.');
+  if(!session?.groups||!el('fuConfirm').checked)throw Error('각 학생의 반·번호를 확인하고 확인 체크를 완료하세요.');
   const {db,storage,loadAll}=ctx;
-  const cls=Number(el('fuClass').value),groups=session.groups;
-  const studentNos=groups.map(g=>g.number);
-  if(studentNos.some(n=>!targetNumbers().includes(n))||new Set(studentNos).size!==studentNos.length)
-   throw Error('학생 번호가 중복되거나 학급 명단 범위 밖입니다. 확인 후 다시 저장하세요.');
-  const start=Math.min(...studentNos),end=Math.max(...studentNos);
   await loadAll();
-  for(const g of groups){
-   if(!state.roster.some(r=>r.classNo===cls&&r.number===g.number))throw Error(cls+'반 '+g.number+'번 명단이 없습니다.');
-   if(state.submissions.some(r=>r.classNo===cls&&r.assignedNo===g.number))throw Error(cls+'반 '+g.number+'번은 이미 답안이 등록되어 있습니다.');
-  }
-  const labels=groups.map(g=>g.number+'번 '+(state.roster.find(st=>st.classNo===cls&&st.number===g.number)?.name||'미등록')).join(', ');
-  if(!await ask('몇 번 학생 자료가 맞습니까?',
-   cls+'반 '+groups.length+'명 · 저장할 '+includedPages(session.pages).length+'쪽 · 제외한 '+(session.pages.length-includedPages(session.pages).length)+'쪽. 저장할 학생: '+labels+
-   ' · 학생 번호와 첫 장 학번·이름을 확인했습니까? 해당 학생만 저장하며 나머지 반 학생은 변경되지 않습니다.','맞습니다 · PDF 저장'))return;
+  checkGroups();
+  if(!session?.groups||!el('fuConfirm').checked)
+   throw Error('저장 전 학생 명단·반 배정이 변경됐거나 중복 답안이 있습니다. 배정표를 다시 확인하세요.');
+  const groups=session.groups;
+  const valid=checkMultiClassAssignments(groups,state.classes,state.roster,selectedClassNos,state.submissions);
+  if(!valid.ready)throw Error(valid.blockers.join(' / '));
+  const classes=[...new Set(groups.map(g=>g.classNo))].sort((a,b)=>a-b);
+  const labels=groups.map(g=>g.classNo+'반 '+g.number+'번 '+
+   (state.roster.find(st=>st.classNo===g.classNo&&st.number===g.number)?.name||'미등록')).join(', ');
+  if(!await ask('학생별 반·번호 확인 및 일괄 PDF 저장',
+   '대상 학급 '+classes.map(n=>n+'반').join(', ')+' · 학생 '+groups.length+'명 · 저장할 '+includedPages(session.pages).length+
+   '쪽 / 제외 '+(session.pages.length-includedPages(session.pages).length)+'쪽. '+
+   '저장 대상: '+labels+' · 학생별 원본 첫 장, 학급·번호·이름을 확인했고 이대로 PDF를 저장하시겠습니까?',
+   '확인한 반별 PDF 일괄 저장'))return;
   el('fuUpload').disabled=true;
-  const ids=groups.map(()=>crypto.randomUUID()),batchId=crypto.randomUUID();
+  const ids=groups.map(()=>crypto.randomUUID()),batchIds=new Map(classes.map(n=>[n,crypto.randomUUID()]));
   const uploaded=[];
   try{
    const b=writeBatch(db);
-   b.set(doc(db,'batches',batchId),{classNo:cls,startNo:start,endNo:end,studentNumbers:studentNos,status:'진행 중',createdAt:serverTimestamp()});
+   for(const cls of classes){
+    const numbers=groups.filter(g=>g.classNo===cls).map(g=>g.number);
+    b.set(doc(db,'batches',batchIds.get(cls)),{
+     classNo:cls,startNo:Math.min(...numbers),endNo:Math.max(...numbers),
+     studentNumbers:numbers,status:'진행 중',createdAt:serverTimestamp()
+    });
+   }
    groups.forEach((g,i)=>{
     b.set(doc(db,'submissions',ids[i]),{
-      batchId,classNo:cls,expectedNo:g.number,assignedNo:g.number,
-      pdfPath:'submissions/'+ids[i]+'.pdf',sourceName:g.pages[0].fileName,sourcePage:g.pages[0].pageNo,
-      sourcePages:g.pages.map(p=>({file:p.fileName,page:p.pageNo,step:p.role})),pageCount:g.pages.length,missingRoles:g.missingRoles,
-      identityConfirmed:false,identityStatus:'첫 장 교사 확인 필요',
-      recognizedNo:g.pages[0].recognizedNo||'',recognizedName:g.pages[0].recognizedName||'',recognizedConfidence:g.pages[0].confidence||'',
-      aiStatus:'AI 미실행',aiGrade:null,aiSummary:'',aiUncertain:[],teacherGrade:null,pointsSnapshot:null,
-      finalized:false,status:'uploading',createdAt:serverTimestamp(),updatedAt:serverTimestamp()
+     batchId:batchIds.get(g.classNo),classNo:g.classNo,expectedNo:g.number,assignedNo:g.number,
+     pdfPath:'submissions/'+ids[i]+'.pdf',sourceName:g.pages[0].fileName,sourcePage:g.pages[0].pageNo,
+     sourcePages:g.pages.map(p=>({file:p.fileName,page:p.pageNo,step:p.role})),pageCount:g.pages.length,missingRoles:g.missingRoles,
+     identityConfirmed:false,identityStatus:'첫 장 교사 확인 필요',
+     recognizedNo:g.pages[0].recognizedNo||'',recognizedName:g.pages[0].recognizedName||'',recognizedConfidence:g.pages[0].confidence||'',
+     aiStatus:'AI 미실행',aiGrade:null,aiSummary:'',aiUncertain:[],teacherGrade:null,pointsSnapshot:null,
+     finalized:false,status:'uploading',createdAt:serverTimestamp(),updatedAt:serverTimestamp()
     });
    });
    await b.commit();
    for(let i=0;i<groups.length;i++){
     const g=groups[i];
-    report((i+1)+'/'+groups.length+'명: '+g.pages.length+'장 정렬하여 저장하는 중…');
+    report((i+1)+'/'+groups.length+'명 · '+g.classNo+'반 '+g.number+'번: '+g.pages.length+'장 PDF 저장 중…');
     const result=await window.PDFLib.PDFDocument.create();
-    for(const p of g.pages){const originals=await result.copyPages(p.edit,[p.pageNo-1]);result.addPage(originals[0]);}
+    for(const p of g.pages){
+     const original=await result.copyPages(p.edit,[p.pageNo-1]);
+     result.addPage(original[0]);
+    }
     const bytes=await result.save();
-    if(bytes.length>20*1024*1024)throw Error(g.number+'번 PDF가 20MB를 초과합니다.');
+    if(bytes.length>20*1024*1024)throw Error(g.classNo+'반 '+g.number+'번 PDF가 20MB를 초과합니다.');
     const target='submissions/'+ids[i]+'.pdf';
     await uploadBytes(ref(storage,target),new Blob([bytes],{type:'application/pdf'}),{contentType:'application/pdf'});
     uploaded.push(target);
     await updateDoc(doc(db,'submissions',ids[i]),{status:'ready',updatedAt:serverTimestamp()});
    }
-   await updateDoc(doc(db,'batches',batchId),{status:'검토 대기'});
-   toast(groups.length+'명 답안 업로드 완료 (장수 1~5장, STEP 정렬)');
-   report('업로드 완료, 채점 현황으로 이동합니다.');
+   for(const batchId of batchIds.values()){
+    await updateDoc(doc(db,'batches',batchId),{status:'검토 대기'});
+   }
+   toast(classes.length+'개 반 · '+groups.length+'명 학생별 PDF 저장 완료');
+   report('반별 PDF 저장 완료. 채점 현황으로 이동합니다. AI 채점은 별도로 실행합니다.');
    await loadAll();
-   // 저장과 AI 채점은 별도 절차: 여기서는 API 채점 요청을 호출하지 않는다.
-   // Firebase에 저장을 마친 이후에만 브라우저 임시 PDF를 삭제한다.
    try{
     await draftQueue.catch(()=>{});
     await clearUploadDraft(userId);
    }catch(e){console.warn('완료된 임시 작업 삭제 실패',e);}
-   selectedFiles=[];session=null;selectedClassNo='';draftConfirmed=false;draftLoaded=true;
-   ui.resultsClass=String(cls);await nav('results');
+   selectedFiles=[];session=null;selectedClassNos=[];draftConfirmed=false;draftLoaded=true;
+   ui.resultsClass=classes.length===1?String(classes[0]):'all';
+   await nav('results');
   }catch(e){
    let cleanupFailed=false;
    for(const p of uploaded){try{await deleteObject(ref(storage,p));}catch{cleanupFailed=true;}}
    for(const id of ids){try{await deleteDoc(doc(db,'submissions',id));}catch{cleanupFailed=true;}}
-   try{await deleteDoc(doc(db,'batches',batchId));}catch{cleanupFailed=true;}
-   throw Error(e.message+(cleanupFailed?' (일부 자료는 남아 있을 수 있으니 채점 현황에서 확인)':' (업로드 취소됨)'));
+   for(const batchId of batchIds.values()){try{await deleteDoc(doc(db,'batches',batchId));}catch{cleanupFailed=true;}}
+   throw Error(e.message+(cleanupFailed?' (일부 자료는 남아 있을 수 있습니다. 채점 현황에서 확인하세요.)':' (업로드 취소됨)'));
   }finally{if(el('fuUpload'))el('fuUpload').disabled=false;}
  });
  el('fuDeleteDraft').onclick=()=>safe(async()=>{
