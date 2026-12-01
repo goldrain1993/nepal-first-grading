@@ -240,72 +240,83 @@ export function renderFlexibleUpload(ctx){
  };
  renderFileList();
  function targetNumbers(){
-  const k=state.classes.find(x=>String(x.classNo)===el('fuClass').value);
-  if(!k)throw Error('업로드할 학급을 먼저 선택하세요.');
-  return activeNumbers(k);
+  if(!selectedClassNos.length)throw Error('업로드할 학급을 하나 이상 선택하세요.');
+  return eligibleStudents(state.classes,state.roster,selectedClassNos);
  }
  function checkGroups(){
   try{
    if(!session)throw Error('파일 분석을 먼저 실행하세요.');
-   const cur=state.classes.find(x=>String(x.classNo)===el('fuClass').value);
-   if(!cur)throw Error('학급을 선택하세요.');
-   const active=new Set(targetNumbers());
-   const registered=state.roster.filter(x=>x.classNo===cur.classNo&&active.has(x.number)).sort((a,b)=>a.number-b.number);
+   const registered=targetNumbers();
+   if(!registered.length)throw Error('선택한 반에 등록된 학생 명단이 없습니다.');
    const selectedPages=includedPages(session.pages);
-    if(!selectedPages.length)throw Error('모든 페이지가 제외됐습니다. 저장할 페이지를 하나 이상 복원하세요.');
-    const rawGroups=groupPages(selectedPages);
-   session.assignByStart??={};session.manualByStart??={};
-   const used=new Set(),duplicates=[],unassigned=[],missing=[];
-   const summaries=rawGroups.map((g,i)=>{
+   if(!selectedPages.length)throw Error('모든 페이지가 제외됐습니다. 저장할 페이지를 하나 이상 복원하세요.');
+   const rawGroups=groupPages(selectedPages);
+   session.assignByStart??={};
+   session.assignClassByStart??={};
+   session.manualByStart??={};
+   const prepared=rawGroups.map((g,i)=>{
     const first=g.pages[0],key=String(session.pages.indexOf(first));
     if(!session.manualByStart[key]){
-     const suggested=recognizedStudentNumber(first.recognizedNo,cur.classNo);
-     const byName=registered.filter(x=>first.recognizedName&&x.name===first.recognizedName);
-     session.assignByStart[key]=active.has(suggested)&&registered.some(x=>x.number===suggested)
-      ?suggested:byName.length===1?byName[0].number:0;
+     const suggested=suggestStudentAssignment(first,registered);
+     session.assignClassByStart[key]=suggested?.classNo||0;
+     session.assignByStart[key]=suggested?.number||0;
     }
+    const classNo=Number(session.assignClassByStart[key])||0;
     const number=Number(session.assignByStart[key])||0;
-    if(!number)unassigned.push(i+1);
-    else if(used.has(number))duplicates.push(number);
-    else used.add(number);
-    if(number&&!active.has(number))missing.push(number);
-    const chosen=registered.find(x=>x.number===number);
+    return {group:g,first,key,classNo,number,index:i};
+   });
+   const candidates=prepared.map(p=>({...p.group,classNo:p.classNo,number:p.number}));
+   const checked=checkMultiClassAssignments(candidates,state.classes,state.roster,selectedClassNos,state.submissions);
+   session.groups=checked.ready?candidates:null;
+   const summaries=prepared.map(p=>{
+    const first=p.first,cls=p.classNo,no=p.number,key=p.key,g=p.group;
+    const members=registered.filter(st=>st.classNo===cls);
+    const classOpts='<option value="">반 선택</option>'+selectedClassNos.map(n=>
+     '<option value="'+n+'"'+(n===cls?' selected':'')+'>'+n+'반</option>').join('');
+    const numberOpts='<option value="">번호 선택</option>'+members.map(st=>
+     '<option value="'+st.number+'"'+(st.number===no?' selected':'')+'>'+st.number+'번 '+esc(st.name)+'</option>').join('');
     const previewNo=first.recognizedNo?esc(first.recognizedNo):'미인식';
     const previewName=first.recognizedName?esc(first.recognizedName):'미인식';
-    const src=g.pages.map(p=>esc(p.fileName)+' '+p.pageNo+'쪽('+esc(ROLE_NAMES[p.role])+')').join(' → ');
-    const options='<option value="">학생 번호 선택</option>'+
-      registered.map(st=>'<option value="'+st.number+'"'+(st.number===number?' selected':'')+'>'+st.number+'번 '+esc(st.name)+'</option>').join('');
-    return '<tr><td>'+(i+1)+'</td><td><select class="control" data-group-number="'+key+'">'+options+'</select>'+
+    const src=g.pages.map(x=>esc(x.fileName)+' '+x.pageNo+'쪽('+esc(ROLE_NAMES[x.role])+')').join(' → ');
+    return '<tr><td>'+(p.index+1)+'</td><td>'+
+     '<div class="fu-student-assignment"><select class="control" data-group-class="'+key+'" aria-label="'+(p.index+1)+'번째 학생 반 선택">'+classOpts+'</select>'+
+     '<select class="control" data-group-number="'+key+'" aria-label="'+(p.index+1)+'번째 학생 번호 선택"'+(!cls?' disabled':'')+'>'+numberOpts+'</select></div>'+
      '<small>AI 인식 학번 '+previewNo+' · 이름 '+previewName+'</small></td><td>'+g.pages.length+'장</td>'+
      '<td>'+src+'</td><td>'+g.missingRoles.map(x=>esc(ROLE_NAMES[x])).join(', ')+'</td></tr>';
    }).join('');
-   const assignedNumbers=rawGroups.map(g=>Number(session.assignByStart[String(session.pages.indexOf(g.pages[0]))])||0);
-   const allValid=!unassigned.length&&!duplicates.length&&!missing.length;
-   session.groups=allValid?groupPages(selectedPages,assignedNumbers):null;
-   const blockers=[];
-   if(unassigned.length)blockers.push('학생 번호 미지정 '+unassigned.length+'명 (PDF 학생 순서 '+unassigned.join(', ')+')');
-   if(duplicates.length)blockers.push('학생 번호 중복: '+[...new Set(duplicates)].join(', ')+'번');
-   if(missing.length)blockers.push('등록된 학생 명단에 없는 번호: '+[...new Set(missing)].join(', ')+'번');
    const reason=el('fuUploadBlockReason'),jump=el('fuJumpIssue');
    if(reason){
-    reason.textContent=blockers.length?'저장 불가: '+blockers.join(' / ')+' · 위 학생별 확인표에서 번호를 수정하세요.':
-      el('fuConfirm').checked?'학생별 번호 확인 완료. PDF 저장 버튼을 누를 수 있습니다.':'학생별 번호 확인 완료. 원본 첫 장 대조 확인 체크박스를 선택해야 저장할 수 있습니다.';
-    reason.className=blockers.length?'notice warn':'notice good';
+    reason.textContent=checked.blockers.length
+     ?'저장 불가: '+checked.blockers.join(' / ')+' · 학급 및 학생 번호를 확인하세요.'
+     :el('fuConfirm').checked?'반·번호 확인 완료. PDF를 저장할 수 있습니다.'
+      :'반·번호 확인 완료. 학생별 페이지와 학번·이름을 대조하고 확인 체크박스를 선택하세요.';
+    reason.className=checked.blockers.length?'notice warn':'notice good';
    }
-   if(jump)jump.hidden=!blockers.length;
-   const notice=unassigned.length?' · 번호 미확인 '+unassigned.length+'명':'';
-   const duplicateNotice=duplicates.length?' · 중복 번호 '+[...new Set(duplicates)].join(', ')+'번':'';
-   const invalidNotice=missing.length?' · 등록되지 않은 번호 '+[...new Set(missing)].join(', ')+'번':'';
-   el('fuGroupSummary').innerHTML='<strong>PDF에서 학생 '+rawGroups.length+'명 분리 · 저장할 '+selectedPages.length+'장 / 제외 '+(session.pages.length-selectedPages.length)+'장'+notice+duplicateNotice+invalidNotice+'</strong>'+
-    '<p>각 학생 첫 장의 학번·이름을 확인하고 아래 번호를 선택하세요. 반 전체 학생을 모두 포함할 필요는 없습니다. 번호가 확인되어야 저장할 수 있습니다.</p>'+
-    '<div class="table-wrap"><table class="small-table"><thead><tr><th>순서</th><th>몇 번 학생 자료인가요?</th><th>장수</th><th>정렬된 원본 페이지</th><th>누락된 STEP</th></tr></thead><tbody>'+summaries+'</tbody></table></div>';
-   el('fuGroupSummary').querySelectorAll('[data-group-number]').forEach(input=>input.onchange=()=>{
-    session.assignByStart[input.dataset.groupNumber]=Number(input.value)||0;
-    session.manualByStart[input.dataset.groupNumber]=true;
+   if(jump)jump.hidden=!checked.blockers.length;
+   const counts=selectedClassNos.map(n=>{
+    const count=candidates.filter(g=>g.classNo===n).length;
+    return count?n+'반 '+count+'명':null;
+   }).filter(Boolean);
+   el('fuGroupSummary').innerHTML='<strong>PDF에서 학생 '+rawGroups.length+'명 분리 · '+(counts.join(' / ')||'반 배정 대기')+
+    ' · 저장할 '+selectedPages.length+'장 / 제외 '+(session.pages.length-selectedPages.length)+'장</strong>'+
+    '<p>같은 번호가 여러 반에 있어도 별도 학생으로 처리합니다. 모든 학생의 반·번호와 원본 첫 장을 확인한 후 저장하세요.</p>'+
+    '<div class="table-wrap"><table class="small-table"><thead><tr><th>순서</th><th>학생의 반·번호</th><th>장수</th><th>정렬된 원본 페이지</th><th>누락된 STEP</th></tr></thead><tbody>'+summaries+'</tbody></table></div>';
+   el('fuGroupSummary').querySelectorAll('[data-group-class]').forEach(input=>input.onchange=()=>{
+    const key=input.dataset.groupClass;
+    session.assignClassByStart[key]=Number(input.value)||0;
+    session.assignByStart[key]=0;
+    session.manualByStart[key]=true;
     draftConfirmed=false;el('fuConfirm').checked=false;
     persistProgress();checkGroups();
    });
-   el('fuUpload').disabled=!allValid||!el('fuConfirm').checked;
+   el('fuGroupSummary').querySelectorAll('[data-group-number]').forEach(input=>input.onchange=()=>{
+    const key=input.dataset.groupNumber;
+    session.assignByStart[key]=Number(input.value)||0;
+    session.manualByStart[key]=true;
+    draftConfirmed=false;el('fuConfirm').checked=false;
+    persistProgress();checkGroups();
+   });
+   el('fuUpload').disabled=!checked.ready||!el('fuConfirm').checked;
   }catch(e){
    session.groups=null;
    el('fuGroupSummary').textContent='확인 필요: '+e.message;
@@ -315,7 +326,6 @@ export function renderFlexibleUpload(ctx){
    el('fuUpload').disabled=true;
   }
  }
-
  function updateAiProgress(phase='idle',message=''){
   if(!session)return;
   const pages=includedPages(session.pages);
