@@ -622,7 +622,7 @@ export function renderFlexibleUpload(ctx){
     const edit=await window.PDFLib.PDFDocument.load(data.slice());
     const view=await ctx.pdfjsLib.getDocument({data:data.slice()}).promise;
     if(edit.getPageCount()!==view.numPages)throw Error('PDF 페이지 수가 일치하지 않습니다.');
-    if(pages.length+view.numPages>250)throw Error('한 번에 250쪽까지 확인할 수 있습니다. 나눠서 업로드하세요.');
+    if(pages.length+view.numPages>600)throw Error('한 번에 최대 600쪽까지 분석할 수 있습니다. 더 많은 경우 여러 번으로 나눠 업로드하세요.');
     for(let n=1;n<=view.numPages;n++){
       report('장별 판독 중: '+file.name+' '+n+'/'+view.numPages+'쪽');
       const page=await view.getPage(n);
