@@ -117,7 +117,7 @@ export function renderFlexibleUpload(ctx){
     needsVisual:p.needsVisual,visualChecked:p.visualChecked,manualEdited:p.manualEdited,
     confidence:p.confidence,detected:p.detected,aiRole:p.aiRole||'',
     recognizedNo:p.recognizedNo||'',recognizedName:p.recognizedName||''
-   }))||null,assignByStart:session?.assignByStart||{},manualByStart:session?.manualByStart||{}};
+   }))||null,assignByStart:session?.assignByStart||{},assignClassByStart:session?.assignClassByStart||{},manualByStart:session?.manualByStart||{}};
  }
  function persistProgress(){
   const snapshot=progressSnapshot();
@@ -130,18 +130,20 @@ export function renderFlexibleUpload(ctx){
  async function recoverBrowserDraft(){
   if(!userId||draftLoaded)return;
   draftLoaded=true;
-  const originalClass=selectedClassNo;
+  const originalClasses=JSON.stringify(selectedClassNos);
   if(el('fuDraftStatus'))el('fuDraftStatus').textContent='이전에 임시 저장한 PDF 작업을 확인하는 중입니다…';
   try{
    const draft=await readUploadDraft(userId);
-   if(selectedFiles.length||session||selectedClassNo!==originalClass)return;
+   if(selectedFiles.length||session||JSON.stringify(selectedClassNos)!==originalClasses)return;
    if(!draft.files.length){
     if(el('fuDraftStatus'))el('fuDraftStatus').textContent='선택한 PDF와 판별 결과는 이 브라우저에 임시 저장됩니다. 공용 PC에서는 작업 완료 후 삭제하세요.';
     return;
    }
    selectedFiles=draft.files;
    const progress=draft.progress||{};
-   selectedClassNo=state.classes.some(c=>String(c.classNo)===String(progress.classNo))?String(progress.classNo):'';
+   const savedClasses=Array.isArray(progress.classNos)?progress.classNos:(progress.classNo?[progress.classNo]:[]);
+   selectedClassNos=[...new Set(savedClasses.map(Number))]
+    .filter(n=>state.classes.some(c=>c.classNo===n)).sort((a,b)=>a-b);
    draftConfirmed=!!progress.confirmed;
    draftAutoVision=progress.autoVision!==false;
    if(progress.pages?.length){
@@ -159,10 +161,12 @@ export function renderFlexibleUpload(ctx){
      const p={...data,file,edit:resource.edit,view:resource.view,fileName:file.name};
      p.thumb=await thumbnail(p,0.34);pages.push(p);
     }
-    session={pages,groups:null,assignByStart:{...(progress.assignByStart||{})},manualByStart:{...(progress.manualByStart||{})}};
+    session={pages,groups:null,assignByStart:{...(progress.assignByStart||{})},assignClassByStart:{...(progress.assignClassByStart||{})},manualByStart:{...(progress.manualByStart||{})}};
    }
-   if(ui.page!=='upload'||!el('fuClass'))return;
-   el('fuClass').value=selectedClassNo;
+   if(ui.page!=='upload'||!el('fuClassChoices'))return;
+   el('fuClassChoices').querySelectorAll('.fu-class-check').forEach(input=>{
+    input.checked=selectedClassNos.includes(Number(input.value));
+   });
    el('fuAutoVision').checked=draftAutoVision;
    renderFileList();updateExpected();
    if(session){
