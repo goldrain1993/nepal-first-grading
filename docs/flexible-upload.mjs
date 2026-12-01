@@ -162,7 +162,14 @@ export function renderFlexibleUpload(ctx){
      const p={...data,file,edit:resource.edit,view:resource.view,fileName:file.name};
      p.thumb=await thumbnail(p,0.34);pages.push(p);
     }
-    session={pages,groups:null,assignByStart:{...(progress.assignByStart||{})},assignClassByStart:{...(progress.assignClassByStart||{})},manualByStart:{...(progress.manualByStart||{})}};
+    const legacyClass=Number(progress.classNo)||0;
+     const savedClassAssignments={...(progress.assignClassByStart||{})};
+     if(legacyClass&&selectedClassNos.includes(legacyClass)){
+      for(const key of Object.keys(progress.assignByStart||{})){
+       if(savedClassAssignments[key]==null)savedClassAssignments[key]=legacyClass;
+      }
+     }
+     session={pages,groups:null,assignByStart:{...(progress.assignByStart||{})},assignClassByStart:savedClassAssignments,manualByStart:{...(progress.manualByStart||{})}};
    }
    if(ui.page!=='upload'||!el('fuClassChoices'))return;
    el('fuClassChoices').querySelectorAll('.fu-class-check').forEach(input=>{
