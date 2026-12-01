@@ -126,3 +126,12 @@
 .flexible-page-table tr.page-excluded .fu-toggle-exclude{background:#e0eafa;border-color:#a9bddd;color:#244f91}
 
 .flexible-page-table td:first-child .fu-toggle-exclude{display:block;margin-top:8px;padding:6px 8px;max-width:115px}
+
+/* 학급 복수 선택과 학생별 반/번호 지정 */
+.fu-class-choices{display:flex;flex-wrap:wrap;gap:9px;padding:12px;background:#f8fafc;border:1px solid #d7e1ed;border-radius:10px;margin:9px 0}
+.fu-class-choice{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:9px 13px;cursor:pointer;font-weight:700;color:#23426a;min-width:80px}
+.fu-class-choice:has(input:checked){background:#e8f2ff;border-color:#5e9fdf;color:#1556a5}
+.fu-class-choice input{accent-color:#2168b9;width:16px;height:16px}
+.fu-student-assignment{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:6px}
+.fu-student-assignment select.control:first-child{min-width:96px;max-width:110px}
+.fu-student-assignment select.control:last-child{min-width:165px;max-width:230px}
