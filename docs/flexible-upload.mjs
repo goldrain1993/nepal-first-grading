@@ -4,9 +4,10 @@ import {httpsCallable} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-
 import {activeNumbers,escapeHtml as esc} from './core.mjs?v=2';
 import {PAGE_ROLES,ROLE_NAMES,inferPageRole,applyVisualPageResult,groupPages,recognizedStudentNumber,includedPages} from './page-grouping.mjs?v=5';
 import {readUploadDraft,storeUploadFiles,storeUploadProgress,clearUploadDraft} from './upload-draft.mjs';
+import {eligibleStudents,suggestStudentAssignment,checkMultiClassAssignments} from './multi-class-assignment.mjs?v=1';
 
 let session=null;
-let selectedFiles=[],selectedClassNo='',ownerId='',aiServerReady=false;
+let selectedFiles=[],selectedClassNos=[],ownerId='',aiServerReady=false;
 let draftConfirmed=false,draftLoaded=false,draftAutoVision=true,draftQueue=Promise.resolve();
 const el=id=>document.getElementById(id);
 const label=(v)=>String(v??'—');
@@ -26,25 +27,26 @@ export function renderFlexibleUpload(ctx){
  const {main,heading,state,ui,toast,ask,nav,safe}=ctx;
  const userId=ctx.userId||'';
  if(ownerId!==userId){
-  session=null;selectedFiles=[];selectedClassNo='';aiServerReady=false;
+  session=null;selectedFiles=[];selectedClassNos=[];aiServerReady=false;
   draftConfirmed=false;draftLoaded=false;draftAutoVision=true;draftQueue=Promise.resolve();ownerId=userId;
  }
  if(!state.classes.length){
    main(heading('UPLOAD ANSWERS','PDF 업로드','먼저 학급을 설정하세요.')+'<div class="panel"><button class="btn primary" id="goSettings">학급 설정</button></div>');
    el('goSettings').onclick=()=>nav('settings');return;
  }
- // 새 작업에는 '선택'을 기본으로, 진행 중인 임시 작업에는 이전에 고른 반을 유지.
- const choose='<option value=""'+(!selectedClassNo?' selected':'')+'>선택</option>'+
-  state.classes.map(x=>'<option value="'+x.classNo+'"'+(String(x.classNo)===String(selectedClassNo)?' selected':'')+'>'+x.classNo+'반</option>').join('');
+ // 한 반 또는 여러 반을 동시에 고른다. 학생별 학급·번호는 저장 전 다시 확인한다.
+ const choose=state.classes.map(c=>
+  '<label class="fu-class-choice"><input type="checkbox" class="fu-class-check" value="'+c.classNo+'"'+
+  (selectedClassNos.includes(c.classNo)?' checked':'')+'> '+c.classNo+'반</label>').join('');
  main(heading('UPLOAD ANSWERS','답안 PDF 업로드','학생별 1~5장 · 다음 학생 첫 장에서 분리 · STEP별 페이지 자동/수동 정렬')+
  '<div class="panel"><div class="panel-head"><h2>01. 업로드 대상 학생</h2></div>'+
- '<div class="form-grid"><div class="field"><label>학급</label><select id="fuClass">'+choose+'</select></div></div>'+
+ '<div class="field"><label>업로드할 학급 선택 (복수 선택 가능)</label><div id="fuClassChoices" class="fu-class-choices" role="group" aria-label="업로드 대상 학급">'+choose+'</div></div>'+
  '<p class="help-text" id="fuExpected"></p><div class="panel-head"><h2>02. PDF 파일 선택</h2></div>'+
  '<div id="fuDropzone" class="pdf-dropzone" role="button" tabindex="0" aria-label="PDF 파일 여러 개 끌어놓기 또는 클릭해서 추가">'+
- '<strong>⇩ PDF 파일을 여기로 끌어다 놓으세요</strong><span>3반 PDF 3개도 한꺼번에 추가 가능 · 클릭해서 추가 선택</span></div>'+
+ '<strong>⇩ PDF 파일을 여기로 끌어다 놓으세요</strong><span>선택한 여러 반의 PDF를 한꺼번에 추가할 수 있습니다. 파일 순서를 확인하세요.</span></div>'+
  '<div class="pdf-file-picker"><input class="control" type="file" id="fuFiles" accept=".pdf,application/pdf" multiple aria-label="PDF 여러 개 선택"></div>'+
  '<div id="fuFileList" class="pdf-file-list" aria-live="polite"></div>'+
- '<p class="help-text">반 전체가 아니어도 업로드 가능합니다. PDF에 실제 포함된 학생을 AI가 인식하고 아래에서 학생 번호를 확인·수정합니다. 학생당 1~5장입니다.</p>'+ 
+ '<p class="help-text">한 반 또는 여러 반의 PDF를 동시에 분석합니다. 학생별 첫 장에서 학급·번호를 인식하고, 애매하면 아래에서 교사가 반과 번호를 지정합니다. 학생당 1~5장입니다.</p>'+ 
  '<label class="pdf-auto-vision"><input type="checkbox" id="fuAutoVision" checked> <span><strong>스캔본의 인쇄 제목·문항·페이지 모양까지 AI가 자동 판별</strong><small>PDF 분석 후 AI 실행 전 개인정보 외부 전송·비용에 관한 확인창이 나타납니다. 동의하지 않으면 AI는 호출되지 않습니다.</small></span></label>'+
  '<div class="sub-actions"><button class="btn secondary" id="fuDiagnose">AI 서버 연결 점검 (PDF 미전송)</button>'+
  '<button class="btn primary" id="fuInspect">PDF 장별 분석 시작</button>'+
@@ -70,24 +72,24 @@ export function renderFlexibleUpload(ctx){
  '<p class="notice warn" id="fuUploadBlockReason" role="status">학생별 PDF 판독과 번호 확인을 완료하면 저장할 수 있습니다.</p>'+ 
  '<div class="sub-actions"><button type="button" class="btn secondary" id="fuJumpIssue" hidden>미확인 학생 번호 확인하기</button>'+ 
  '<button class="btn primary" id="fuUpload" disabled>확인한 페이지 구성으로 PDF 저장</button></div></div>');
+ const chosenClasses=()=>state.classes.filter(c=>selectedClassNos.includes(c.classNo));
  const updateExpected=(resetForClassChange=false)=>{
-  const cur=state.classes.find(x=>String(x.classNo)===el('fuClass').value);
-  el('fuInspect').disabled=!cur;
-  el('fuExpected').textContent=cur
-   ?cur.classNo+'반 · 등록된 학생 '+activeNumbers(cur).length+'명 · 이 중 PDF에 포함된 학생만 업로드할 수 있습니다.'
-   :'먼저 업로드할 학급을 선택하세요. 특정 학생 몇 명의 PDF만 있어도 업로드 가능합니다.';
+  const classes=chosenClasses();
+  el('fuInspect').disabled=!classes.length;
+  const count=eligibleStudents(state.classes,state.roster,selectedClassNos).length;
+  el('fuExpected').textContent=classes.length
+   ?'선택된 학급: '+classes.map(c=>c.classNo+'반').join(', ')+' · 등록 학생 '+count+'명 · 실제 제출한 학생만 PDF로 저장'
+   :'업로드할 학급을 하나 이상 선택하세요.';
   if(resetForClassChange)resetReview();
-  else if(session){
-   el('fuConfirm').checked=draftConfirmed;
-   checkGroups();
-  }
+  else if(session){el('fuConfirm').checked=draftConfirmed;checkGroups();}
  };
- el('fuClass').onchange=()=>{
-  selectedClassNo=el('fuClass').value;
-  if(selectedClassNo)ui.classNo=Number(selectedClassNo);
-  updateExpected(true);
-  persistProgress();
- };
+ el('fuClassChoices').querySelectorAll('.fu-class-check').forEach(input=>input.onchange=()=>{
+  if(analysisBusy||visualBusy){input.checked=!input.checked;return;}
+  selectedClassNos=[...el('fuClassChoices').querySelectorAll('.fu-class-check:checked')]
+   .map(x=>Number(x.value)).sort((a,b)=>a-b);
+  if(selectedClassNos.length)ui.classNo=selectedClassNos[0];
+  updateExpected(true);persistProgress();
+ });
  const report=s=>{if(el('fuStatus'))el('fuStatus').textContent=s};
  let analysisBusy=false,visualBusy=false,visualCancel=false;
  const resetReview=()=>{
@@ -108,7 +110,7 @@ export function renderFlexibleUpload(ctx){
   });
  }
  function progressSnapshot(){
-  return {classNo:selectedClassNo,confirmed:draftConfirmed,
+  return {classNos:[...selectedClassNos],confirmed:draftConfirmed,
    autoVision:draftAutoVision,
    pages:session?.pages.map(p=>({
     fileIndex:selectedFiles.indexOf(p.file),pageNo:p.pageNo,role:p.role,start:p.start,excluded:p.excluded===true,
