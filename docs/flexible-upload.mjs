@@ -92,6 +92,7 @@ export function renderFlexibleUpload(ctx){
  });
  const report=s=>{if(el('fuStatus'))el('fuStatus').textContent=s};
  let analysisBusy=false,visualBusy=false,visualCancel=false;
+ const lockClassChoices=locked=>el('fuClassChoices')?.querySelectorAll('.fu-class-check').forEach(x=>x.disabled=!!locked);
  const resetReview=()=>{
   session=null;draftConfirmed=false;
   el('fuReview').hidden=true;
@@ -394,8 +395,9 @@ export function renderFlexibleUpload(ctx){
   visualBusy=true;visualCancel=false;analysisBusy=true;
   el('fuConfirm').checked=false;
   if(scanBtn)scanBtn.disabled=true;
+   lockClassChoices(true);
   if(stopBtn){stopBtn.hidden=false;stopBtn.disabled=false;}
-  for(const id of ['fuInspect','fuFiles','fuClass']){
+  for(const id of ['fuInspect','fuFiles']){
    const field=el(id);if(field)field.disabled=true;
   }
   let processed=0,high=0,medium=0,unresolved=0,finalPhase='idle',finalMessage='';
@@ -489,9 +491,10 @@ export function renderFlexibleUpload(ctx){
    if(!analysisBusy)drawPageRows(true);
    if(stopBtn){stopBtn.hidden=true;stopBtn.disabled=true;}
    if(scanBtn)scanBtn.disabled=!session;
-   for(const id of ['fuInspect','fuFiles','fuClass']){
+   for(const id of ['fuInspect','fuFiles']){
     const field=el(id);if(field)field.disabled=analysisBusy;
    }
+   lockClassChoices(analysisBusy);
    updateAiProgress(finalPhase,finalMessage);
   }
  }
@@ -606,7 +609,7 @@ export function renderFlexibleUpload(ctx){
   if(session)session=null;
   const files=[...selectedFiles];if(!files.length)throw Error('분석할 PDF 파일을 먼저 추가하세요.');
   const nums=targetNumbers();if(!nums.length)throw Error('학급과 번호 범위를 확인하세요.');
-  analysisBusy=true;el('fuInspect').disabled=true;picker.disabled=true;el('fuAiScan').disabled=true;el('fuReview').hidden=true;
+  analysisBusy=true;lockClassChoices(true);el('fuInspect').disabled=true;picker.disabled=true;el('fuAiScan').disabled=true;el('fuReview').hidden=true;
   report('PDF '+files.length+'개를 분석할 준비 중입니다. 파일의 용량과 페이지 수에 따라 브라우저에서 처리 시간이 걸릴 수 있습니다.');
   try{
    if(!window.PDFLib?.PDFDocument)throw Error('PDF 분리 라이브러리를 불러오지 못했습니다. Ctrl+F5로 새로고침하세요.');
@@ -633,7 +636,7 @@ export function renderFlexibleUpload(ctx){
       pages.push(p);
     }
    }
-   session={pages,groups:null,assignByStart:{},manualByStart:{}};
+   session={pages,groups:null,assignByStart:{},assignClassByStart:{},manualByStart:{}};
    drawPageRows();persistProgress();el('fuAiScan').disabled=false;
    const n=includedPages(pages).filter(p=>p.needsVisual).length;
    report('PDF '+files.length+'개 · 총 '+pages.length+'쪽의 미리보기를 생성했습니다. AI 이미지 분류 대상 '+n+'쪽.');
@@ -653,7 +656,7 @@ export function renderFlexibleUpload(ctx){
   }catch(error){report((session?'AI 자동 판별 실패: ':'PDF 장별 분석 실패: ')+(error?.message||String(error)));throw error;}
   finally{analysisBusy=false;el('fuInspect').disabled=false;picker.disabled=false;
    if(session)drawPageRows(true);
-   if(el('fuClass'))el('fuClass').disabled=false;
+   lockClassChoices(false);
    if(el('fuAiScan'))el('fuAiScan').disabled=!session;
    const retry=el('fuRetryVisual');
    if(retry)retry.disabled=!session?.pages.some(p=>!p.excluded&&!p.manualEdited&&(p.role==='unknown'||((p.needsVisual||p.confidence==='보통')&&!p.visualChecked)));
@@ -754,9 +757,9 @@ export function renderFlexibleUpload(ctx){
    '이 브라우저에 임시 저장된 PDF 원본·AI 판별 결과·학생 번호 선택을 삭제합니다. 이미 Firebase에 저장된 학생 답안은 삭제하지 않습니다.','임시 자료 삭제'))return;
   await draftQueue.catch(()=>{});
   await clearUploadDraft(userId);
-  session=null;selectedFiles=[];selectedClassNo='';draftConfirmed=false;
+  session=null;selectedFiles=[];selectedClassNos=[];draftConfirmed=false;
   draftAutoVision=true;draftLoaded=true;
-  el('fuClass').value='';el('fuAutoVision').checked=true;
+  el('fuClassChoices').querySelectorAll('.fu-class-check').forEach(x=>x.checked=false);el('fuAutoVision').checked=true;
   resetReview();renderFileList();updateExpected();
   el('fuDraftStatus').textContent='이 브라우저의 임시 작업을 삭제했습니다.';
   report('임시 PDF 파일과 판별 결과를 삭제했습니다. 새로운 작업을 시작할 수 있습니다.');
