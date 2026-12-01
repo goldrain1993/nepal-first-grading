@@ -6,7 +6,7 @@ import {getFunctions,httpsCallable} from 'https://www.gstatic.com/firebasejs/13.
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
 import {firebaseConfig} from './firebase-config.js';
 import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=2';
-import {renderFlexibleUpload} from './flexible-upload.mjs?v=19';
+import {renderFlexibleUpload} from './flexible-upload.mjs?v=20';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
 import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 import {aiStatusDisplay} from './teacher-status.mjs?v=1';
