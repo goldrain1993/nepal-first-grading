@@ -1,5 +1,5 @@
 // 학교 학번 엑셀: 첫 시트 '학생명단'에 학년, 반, 번호, 이름 순서로 입력
-import {parseXlsxRosterRows,inferClassesFromRoster} from './core.mjs?v=2';
+import {parseXlsxRosterRows,inferClassesFromRoster} from './core.mjs?v=3';
 
 function xlsxLib(){
   if(!globalThis.XLSX)throw Error('엑셀 처리 라이브러리를 불러오지 못했습니다. 새로고침 후 다시 시도하세요.');
