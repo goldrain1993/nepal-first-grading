@@ -1,6 +1,6 @@
 import {doc,writeBatch,updateDoc,deleteDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import {ref,uploadBytes,deleteObject} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import {activeNumbers,escapeHtml as esc} from './core.mjs?v=2';
+import {activeNumbers,escapeHtml as esc} from './core.mjs?v=3';
 import {readUploadDraft,storeUploadFiles,storeUploadProgress,clearUploadDraft} from './upload-draft.mjs';
 
 function buildPlan(classes,roster,selected,files,existing,activeNumbers){
