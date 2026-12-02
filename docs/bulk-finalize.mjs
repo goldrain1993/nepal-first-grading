@@ -1,4 +1,4 @@
-import {activeNumbers,score} from './core.mjs?v=2';
+import {activeNumbers,score} from './core.mjs?v=3';
 
 // 학급 전체 등록을 강제하지 않고, AI 채점이 끝난 미확정 학생만 대상으로 한다.
 // 첫 장 신원 확인은 선택사항이며, 교사 검토가 필요한 AI 결과는 제외한다.
