@@ -1,4 +1,4 @@
-import {activeNumbers} from './core.mjs?v=2';
+import {activeNumbers} from './core.mjs?v=3';
 import {recognizedStudentNumber} from './page-grouping.mjs?v=5';
 
 export function eligibleStudents(classes,roster,selectedClassNos){
