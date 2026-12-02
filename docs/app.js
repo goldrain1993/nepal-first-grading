@@ -6,12 +6,12 @@ import {getFunctions,httpsCallable} from 'https://www.gstatic.com/firebasejs/13.
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
 import {firebaseConfig} from './firebase-config.js';
 import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=2';
-import {renderFlexibleUpload} from './flexible-upload.mjs?v=21';
+import {renderFlexibleUpload} from './flexible-upload.mjs?v=22';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
 import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 import {aiStatusDisplay} from './teacher-status.mjs?v=1';
-import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=3';
-import {AREA_KEYS,LEVELS,DEFAULT_RUBRIC,escapeHtml as esc,score,verifyRubric,assertClass,activeNumbers,parseMissingNumbers,genderRangesForClass,rangesForPages,parseCsv,toCsv,mergeRosterImport} from './core.mjs?v=2';
+import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=4';
+import {AREA_KEYS,LEVELS,DEFAULT_RUBRIC,escapeHtml as esc,score,verifyRubric,assertClass,activeNumbers,parseMissingNumbers,genderRangesForClass,rangesForPages,parseCsv,toCsv,mergeRosterImport,planRosterDeletion} from './core.mjs?v=3';
 
 const $=id=>document.getElementById(id);
 const ui={page:'dashboard',classNo:1,startNo:1,endNo:5,rosterClass:1,resultsClass:'all',files:[],detailId:null,pdfPage:1,renderToken:0,busy:false};
@@ -189,12 +189,38 @@ function updateClassCounts(){
   : `전체 ${rows.length}개 학급 · 실제 학생 ${total}명 (결번 제외, 아직 명단에 이름을 등록하지 않은 학생 포함)`;
  if($('saveClasses'))$('saveClasses').disabled=!rows.length||invalid>0;
 }
-function rosterSlot(klass,n){const missing=(klass.missingNos||[]).includes(n);if(missing)return `<div class="roster-entry roster-missing"><span>${n}번</span><em>결번</em></div>`;return `<label class="roster-entry"><span>${n}번</span><input data-student="${n}" maxlength="80" placeholder="이름" value="${esc(studentName(klass.classNo,n)==='미등록'?'':studentName(klass.classNo,n))}" /></label>`}
-function renderRoster(){if(!state.classes.length){main(heading('STUDENT ROSTER','학생 명단 관리','학급을 먼저 등록해야 합니다.')+`<div class="panel">학급 설정을 먼저 저장하세요. ${button('toSettings','설정으로 이동','primary')}</div>`);$('toSettings').onclick=()=>nav('settings');return;}const klass=cBy(ui.rosterClass)||state.classes[0];ui.rosterClass=klass.classNo;main(heading('STUDENT ROSTER','학생 명단 관리','학교 번호 체계에 따라 남학생은 1~20번, 여학생은 21번부터 표시합니다. 결번은 학급 설정에서 지정합니다.')+schoolExcelPanel()+
- `<div class="panel"><div class="panel-head"><h2>${klass.classNo}반 학생 이름 (결번 ${((klass.missingNos||[]).length)}개)</h2><div class="toolbar"><select class="control" id="rosterClass">${optsClass(ui.rosterClass)}</select>${button('saveRoster','명단 저장','primary')}</div></div><div class="roster-band-title">남학생 번호 (1~20번)</div><div class="roster-grid">${(klass.genderBandsDefined?(klass.boysStart!=null?Array.from({length:klass.boysEnd-klass.boysStart+1},(_,i)=>i+klass.boysStart):[]):Array.from({length:Math.max(0,Math.min(20,klass.endNo)-klass.startNo+1)},(_,i)=>i+klass.startNo)).map(n=>rosterSlot(klass,n)).join('')}</div><div class="roster-band-title">여학생 번호 (21번부터)</div><div class="roster-grid">${(klass.genderBandsDefined?(klass.girlsStart!=null?Array.from({length:klass.girlsEnd-klass.girlsStart+1},(_,i)=>i+klass.girlsStart):[]):Array.from({length:Math.max(0,klass.endNo-Math.max(21,klass.startNo)+1)},(_,i)=>i+Math.max(21,klass.startNo))).map(n=>rosterSlot(klass,n)).join('')}</div><p class="help-text">회색 결번 칸은 학생이 없으므로 이름을 입력하지 않습니다. 결번은 [설정]에서 변경하며, 이미 답안이 등록된 번호는 삭제할 수 없습니다.</p></div><div class="panel"><div class="panel-head"><h2>CSV 명단 일괄 등록</h2></div><p class="thin-note">CSV 형식: <code>반,번호,이름</code> · 기존 학생·답안은 유지하고 새 학생만 추가합니다. UTF-8 또는 CP949 지원</p><div class="toolbar"><input id="rosterCsv" class="control" type="file" accept=".csv,text/csv">${button('importRoster','CSV 가져오기','primary')}${button('downloadSample','CSV 양식 다운로드')}</div></div>`);
+function rosterSlot(klass,n){const missing=(klass.missingNos||[]).includes(n);if(missing)return `<div class="roster-entry roster-missing"><span>${n}번</span><em>결번</em></div>`;const st=student(klass.classNo,n),hasAnswer=state.submissions.some(s=>s.classNo===klass.classNo&&s.assignedNo===n);return `<div class="roster-entry"><span>${n}번</span><input data-student="${n}" aria-label="${n}번 이름" maxlength="80" placeholder="이름" value="${esc(st?.name||'')}" style="min-width:0;flex:1" />${st?`<button type="button" class="btn secondary" data-delete-student="${n}" style="padding:4px 7px;white-space:nowrap;flex:none" ${hasAnswer?'disabled title="등록된 답안·채점 기록이 있어 삭제할 수 없습니다."':''} aria-label="${n}번 학생 삭제">삭제</button>`:''}</div>`}
+function renderRoster(){if(!state.classes.length){main(heading('STUDENT ROSTER','학생 명단 관리','학급을 먼저 등록해야 합니다.')+`<div class="panel">학급 설정을 먼저 저장하세요. ${button('toSettings','설정으로 이동','primary')}</div>`);$('toSettings').onclick=()=>nav('settings');return;}const klass=cBy(ui.rosterClass)||state.classes[0];ui.rosterClass=klass.classNo;main(heading('STUDENT ROSTER','학생 명단 관리','학교 번호 체계에 따라 남학생은 1~20번, 여학생은 21번부터 표시합니다. 학생 삭제 시 남녀 번호 범위와 결번이 자동 갱신됩니다.')+schoolExcelPanel()+
+ `<div class="panel"><div class="panel-head"><h2>${klass.classNo}반 학생 이름 (${activeNumbers(klass).length}명 · 결번 ${((klass.missingNos||[]).length)}개)</h2><div class="toolbar"><select class="control" id="rosterClass">${optsClass(ui.rosterClass)}</select>${button('saveRoster','명단 저장','primary')}</div></div><div class="roster-band-title">남학생 번호 (1~20번)</div><div class="roster-grid">${(klass.genderBandsDefined?(klass.boysStart!=null?Array.from({length:klass.boysEnd-klass.boysStart+1},(_,i)=>i+klass.boysStart):[]):Array.from({length:Math.max(0,Math.min(20,klass.endNo)-klass.startNo+1)},(_,i)=>i+klass.startNo)).map(n=>rosterSlot(klass,n)).join('')}</div><div class="roster-band-title">여학생 번호 (21번부터)</div><div class="roster-grid">${(klass.genderBandsDefined?(klass.girlsStart!=null?Array.from({length:klass.girlsEnd-klass.girlsStart+1},(_,i)=>i+klass.girlsStart):[]):Array.from({length:Math.max(0,klass.endNo-Math.max(21,klass.startNo)+1)},(_,i)=>i+Math.max(21,klass.startNo))).map(n=>rosterSlot(klass,n)).join('')}</div><p class="help-text">[삭제]를 누르면 학생 명단과 남녀별 번호 범위·결번이 즉시 갱신됩니다. 이미 답안·채점 기록이 있는 학생은 삭제할 수 없습니다. 이름 변경은 명단 저장을 이용하세요.</p></div><div class="panel"><div class="panel-head"><h2>CSV 명단 일괄 등록</h2></div><p class="thin-note">CSV 형식: <code>반,번호,이름</code> · 기존 학생·답안은 유지하고 새 학생만 추가합니다. UTF-8 또는 CP949 지원</p><div class="toolbar"><input id="rosterCsv" class="control" type="file" accept=".csv,text/csv">${button('importRoster','CSV 가져오기','primary')}${button('downloadSample','CSV 양식 다운로드')}</div></div>`);
  bindSchoolExcelPanel();
  $('rosterClass').onchange=e=>{ui.rosterClass=Number(e.target.value);renderRoster()};
- $('saveRoster').onclick=()=>safe(async()=>{const updates=[...document.querySelectorAll('[data-student]')].map(e=>({classNo:klass.classNo,number:Number(e.dataset.student),name:e.value.trim()}));if(updates.some(v=>v.name.length>80))throw Error('이름은 80자까지 입력 가능합니다.');for(const x of updates){if(!x.name&&state.submissions.some(s=>s.classNo===x.classNo&&s.assignedNo===x.number))throw Error(`${x.number}번은 답안이 있으므로 이름을 지울 수 없습니다.`)}const b=writeBatch(db);updates.forEach(x=>{const d=doc(db,'roster',`${x.classNo}-${x.number}`);if(x.name)b.set(d,x);else b.delete(d)});await b.commit();toast('학생 명단을 저장했습니다.');await nav('roster')});
+ document.querySelectorAll('[data-delete-student]').forEach(btn=>btn.onclick=()=>safe(async()=>{
+  const number=Number(btn.dataset.deleteStudent),classNo=klass.classNo;
+  await loadAll();
+  const current=cBy(classNo);if(!current)throw Error('학급 설정이 변경되었습니다.');
+  const planned=planRosterDeletion(current,state.roster,state.submissions,number);
+  const next=planned.next,range=(a,b)=>a==null?'없음':a+'~'+b+'번';
+  if(!await ask('학생 삭제',classNo+'반 '+number+'번 '+planned.student.name+' 학생을 삭제합니다. 남학생 '+range(next.boysStart,next.boysEnd)+' / 여학생 '+range(next.girlsStart,next.girlsEnd)+' / 결번 '+(next.missingNos.join(', ')||'없음')+' / 삭제 후 학생 '+planned.count+'명. 다른 학생의 기록은 유지됩니다.','학생 삭제'))return;
+  await loadAll();
+  const latestClass=cBy(classNo);if(!latestClass)throw Error('학급 설정이 변경되었습니다.');
+  const latest=planRosterDeletion(latestClass,state.roster,state.submissions,number);
+  if(JSON.stringify(latest.next)!==JSON.stringify(planned.next)||latest.student.name!==planned.student.name)
+   throw Error('확인 중 명단이 변경되었습니다. 새로고침 후 다시 삭제해 주세요.');
+  const classRef=doc(db,'classes',String(classNo)),studentRef=doc(db,'roster',classNo+'-'+number);
+  await runTransaction(db,async tx=>{
+   const classSnap=await tx.get(classRef),studentSnap=await tx.get(studentRef);
+   if(!classSnap.exists()||!studentSnap.exists()||studentSnap.data().name!==planned.student.name)
+    throw Error('학급 또는 학생 정보가 변경되었습니다.');
+   const {id,...expected}=latestClass;
+   const actual=classSnap.data();
+   const fields=['classNo','startNo','endNo','boysStart','boysEnd','girlsStart','girlsEnd','genderBandsDefined','emptyRoster','missingNos'];
+   if(fields.some(k=>JSON.stringify(actual[k]??null)!==JSON.stringify(expected[k]??null)))throw Error('학급 설정이 변경되었습니다. 다시 시도하세요.');
+   tx.delete(studentRef);tx.set(classRef,latest.next);
+  });
+  toast(classNo+'반 '+number+'번 삭제 완료 · '+latest.count+'명 · 결번 '+(latest.next.missingNos.join(', ')||'없음'));
+  await nav('roster');
+ }));
+ $('saveRoster').onclick=()=>safe(async()=>{const updates=[...document.querySelectorAll('[data-student]')].map(e=>({classNo:klass.classNo,number:Number(e.dataset.student),name:e.value.trim()}));if(updates.some(v=>v.name.length>80))throw Error('이름은 80자까지 입력 가능합니다.');await loadAll();const current=cBy(klass.classNo);if(!current||JSON.stringify(activeNumbers(current))!==JSON.stringify(activeNumbers(klass)))throw Error('학급 명단이 변경되었습니다. 새로고침 후 다시 저장하세요.');for(const x of updates){if(!x.name&&student(x.classNo,x.number))throw Error(x.number+'번을 삭제하려면 학생 옆 [삭제] 버튼을 사용하세요.');if(!x.name&&state.submissions.some(s=>s.classNo===x.classNo&&s.assignedNo===x.number))throw Error(x.number+'번은 답안이 있으므로 이름을 지울 수 없습니다.');}const b=writeBatch(db);updates.forEach(x=>{if(x.name)b.set(doc(db,'roster',x.classNo+'-'+x.number),{gradeNo:1,...x})});await b.commit();toast('학생 명단을 저장했습니다.');await nav('roster')});
  $('importRoster').onclick=()=>safe(async()=>{
   const file=$('rosterCsv').files[0];if(!file)throw Error('CSV 파일을 선택하세요.');
   if(file.size>2_000_000)throw Error('CSV는 2MB 이하로 제한됩니다.');
