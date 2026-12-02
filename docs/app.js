@@ -5,7 +5,7 @@ import {getStorage,ref,uploadBytes,getBlob,deleteObject} from 'https://www.gstat
 import {getFunctions,httpsCallable} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
 import {firebaseConfig} from './firebase-config.js';
-import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=2';
+import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=3';
 import {renderFlexibleUpload} from './flexible-upload.mjs?v=22';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
 import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
@@ -196,6 +196,8 @@ function renderRoster(){if(!state.classes.length){main(heading('STUDENT ROSTER',
  $('rosterClass').onchange=e=>{ui.rosterClass=Number(e.target.value);renderRoster()};
  document.querySelectorAll('[data-delete-student]').forEach(btn=>btn.onclick=()=>safe(async()=>{
   const number=Number(btn.dataset.deleteStudent),classNo=klass.classNo;
+  const unsaved=[...document.querySelectorAll('[data-student]')].some(input=>input.value.trim()!==(student(classNo,Number(input.dataset.student))?.name||''));
+  if(unsaved)throw Error('먼저 수정한 학생 이름을 명단 저장한 뒤 삭제하세요.');
   await loadAll();
   const current=cBy(classNo);if(!current)throw Error('학급 설정이 변경되었습니다.');
   const planned=planRosterDeletion(current,state.roster,state.submissions,number);
