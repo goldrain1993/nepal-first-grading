@@ -34,7 +34,7 @@ export function assertClass(c){
       if(!Number.isInteger(a)||!Number.isInteger(b)||a<min||b>max||a>b||a<startNo||b>endNo)
         throw Error('남녀 학생 번호 구간이 잘못 설정되었습니다.');
     }
-    if(bounds.every(([first])=>c[first]==null))throw Error('학급에 등록된 남녀 번호 구간이 없습니다.');
+    if(bounds.every(([first])=>c[first]==null)&&!(c.emptyRoster===true&&c.startNo===1&&c.endNo===1&&missing.length===0))throw Error('학급에 등록된 남녀 번호 구간이 없습니다.');
     if(missing.some(n=>!(c.boysStart!=null&&n>=c.boysStart&&n<=c.boysEnd)&&
        !(c.girlsStart!=null&&n>=c.girlsStart&&n<=c.girlsEnd)))
       throw Error('결번은 남학생 또는 여학생의 첫 번호부터 마지막 번호 사이에서만 지정할 수 있습니다.');
@@ -129,6 +129,26 @@ export function inferClassesFromRoster(items){
 
 // 기존 저장 학생 명단과 새 엑셀을 합쳐 학급 범위·결번을 재계산한다.
 // 엑셀에 없는 기존 학생은 유지하며, 이미 등록된 번호의 이름도 자동 덮어쓰지 않는다.
+
+ // 명단에서 한 학생을 제외하고 남녀 각각의 첫·끝 번호와 내부 결번을 다시 계산한다.
+ // 아직 이름을 등록하지 않은 번호 슬롯은 기존 학급 설정에서 보존한다.
+ export function planRosterDeletion(klass,roster,submissions,number){
+  const cls=klass.classNo;
+  const student=roster.find(s=>s.classNo===cls&&s.number===number);
+  if(!student)throw Error('이미 삭제되었거나 등록되지 않은 학생입니다.');
+  if(submissions.some(s=>s.classNo===cls&&s.assignedNo===number))
+   throw Error(cls+'반 '+number+'번은 이미 등록된 PDF 또는 채점 기록이 있어 삭제할 수 없습니다.');
+  const remaining=roster.filter(s=>s.classNo===cls&&s.number!==number);
+  const numbers=new Set([...activeNumbers(klass),...remaining.map(s=>s.number)]);
+  numbers.delete(number);
+  // 다른 학생의 기존 답안 번호가 범위에서 빠지지 않도록 보존한다.
+  for(const s of submissions)if(s.classNo===cls)numbers.add(s.assignedNo);
+  const next=numbers.size?inferClassesFromRoster([...numbers].map(n=>({gradeNo:1,classNo:cls,number:n})))[0]:
+   {gradeNo:1,classNo:cls,startNo:1,endNo:1,boysStart:null,boysEnd:null,girlsStart:null,girlsEnd:null,genderBandsDefined:true,emptyRoster:true,missingNos:[]};
+  assertClass(next);
+  return {student,next,count:activeNumbers(next).length};
+ }
+
 export function mergeRosterImport(existingRoster,incomingRows,existingSubmissions=[]){
   if(!Array.isArray(incomingRows)||!incomingRows.length)throw Error('엑셀의 학생 자료가 없습니다.');
   const map=new Map(existingRoster.map(s=>[s.classNo+'-'+s.number,{...s,gradeNo:1}]));
