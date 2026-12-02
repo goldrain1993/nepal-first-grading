@@ -32,10 +32,9 @@ let owner='',selected=[],files=[],loaded=false,busy=false,queue=Promise.resolve(
 const el=id=>document.getElementById(id);
 const mb=n=>(n/1024/1024).toFixed(1);
 function defaultClass(file){
- if(selected.length===1)return selected[0];
  const matches=[...file.name.matchAll(/(?:^|[^0-9])(\d{1,2})\s*반/g)].map(m=>Number(m[1]));
  const found=[...new Set(matches)].filter(n=>selected.includes(n));
- return found.length===1?found[0]:0;
+ return found.length===1?found[0]:matches.length===0&&selected.length===1?selected[0]:0;
 }
 export function renderFlexibleUpload(ctx){
  const {main,heading,state,ui,toast,ask,nav,safe,userId}=ctx;
@@ -57,10 +56,10 @@ export function renderFlexibleUpload(ctx){
  const report=s=>{if(alive())el('fuStatus').textContent=s};
  const draftStatus=s=>{if(alive())el('fuDraftStatus').textContent=s};
  const plan=()=>buildPlan(state.classes,state.roster,selected,files,state.submissions,activeNumbers);
- function persist(){
+ function persist(writeFiles=false){
   if(!userId)return;
   const originals=files.map(f=>f.file),snapshot={classNos:[...selected],orderedFiles:files.map(f=>({classNo:f.classNo,count:f.count,excluded:[...f.excluded]}))};
-  queue=queue.catch(()=>{}).then(async()=>{await storeUploadFiles(userId,originals);await storeUploadProgress(userId,snapshot);});
+  queue=queue.catch(()=>{}).then(async()=>{if(writeFiles)await storeUploadFiles(userId,originals);await storeUploadProgress(userId,snapshot);});
   queue.catch(()=>draftStatus('브라우저 임시 저장 공간 부족 또는 권한 오류. 현재 탭 작업은 유지됩니다.'));
  }
  function draw(){
@@ -85,12 +84,13 @@ export function renderFlexibleUpload(ctx){
  }
  function add(incoming){
   if(busy)return;
-  for(const file of Array.from(incoming||[])){
-   if(!/\.pdf$/i.test(file.name)||!file.size)throw Error(file.name+': 비어 있지 않은 PDF만 추가할 수 있습니다.');
+  const next=Array.from(incoming||[]);
+  for(const file of next)if(!/\.pdf$/i.test(file.name)||!file.size)throw Error(file.name+': 비어 있지 않은 PDF만 추가할 수 있습니다.');
+  for(const file of next){
    if(files.some(f=>f.file.name===file.name&&f.file.size===file.size&&f.file.lastModified===file.lastModified))continue;
    files.push({file,classNo:defaultClass(file),count:null,excluded:[]});
   }
-  el('fuPreview').innerHTML='';draw();persist();report('PDF '+files.length+'개 선택됨. 반별 장수를 확인하세요.');
+  el('fuPreview').innerHTML='';draw();persist(true);report('PDF '+files.length+'개 선택됨. 반별 장수를 확인하세요.');
  }
  el('fuClasses').onchange=()=>{if(busy)return;selected=[...el('fuClasses').querySelectorAll('input:checked')].map(x=>Number(x.value)).sort((a,b)=>a-b);for(const f of files)if(!selected.includes(f.classNo))f.classNo=defaultClass(f.file);el('fuPreview').innerHTML='';draw();persist();};
  const picker=el('fuFiles'),drop=el('fuDropzone');
@@ -101,11 +101,11 @@ export function renderFlexibleUpload(ctx){
  drop.addEventListener('dragleave',()=>drop.classList.remove('drag-active'));
  drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag-active');safe(async()=>add(e.dataTransfer.files))});
  el('fuFileList').onchange=e=>{if(busy||!e.target.matches('[data-class]'))return;files[Number(e.target.dataset.class)].classNo=Number(e.target.value);el('fuPreview').innerHTML='';draw();persist()};
- el('fuFileList').onclick=e=>{const b=e.target.closest('[data-action]');if(!b||busy)return;const i=Number(b.dataset.i),a=b.dataset.action;if(a==='remove')files.splice(i,1);else if(a==='up'&&i>0)[files[i-1],files[i]]=[files[i],files[i-1]];else if(a==='down'&&i<files.length-1)[files[i+1],files[i]]=[files[i],files[i+1]];el('fuPreview').innerHTML='';draw();persist();};
+ el('fuFileList').onclick=e=>{const b=e.target.closest('[data-action]');if(!b||busy)return;const i=Number(b.dataset.i),a=b.dataset.action;if(a==='remove')files.splice(i,1);else if(a==='up'&&i>0)[files[i-1],files[i]]=[files[i],files[i-1]];else if(a==='down'&&i<files.length-1)[files[i+1],files[i]]=[files[i],files[i+1]];el('fuPreview').innerHTML='';draw();persist(true);};
  async function inspect(){
   if(busy)return;
   if(!selected.length||!files.length)throw Error('학급과 PDF를 선택하세요.');
-  busy=true;draw();el('fuPreview').innerHTML='';
+  busy=true;for(const f of files)f.count=null;draw();el('fuPreview').innerHTML='';
   try{
    if(!window.PDFLib?.PDFDocument)throw Error('PDF 라이브러리가 아직 준비되지 않았습니다. 새로고침하세요.');
    for(const f of files){
@@ -134,7 +134,8 @@ export function renderFlexibleUpload(ctx){
      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
      await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
      const row=document.createElement('div');row.className='sub-actions';
-     const img=document.createElement('img');img.className='scan-thumb';img.src=canvas.toDataURL('image/jpeg',0.75);img.alt=n+'쪽';canvas.width=canvas.height=1;
+     const img=document.createElement('img');img.className='scan-thumb';img.src=canvas.toDataURL('image/jpeg',0.75);img.alt=n+'쪽';img.title='클릭하면 원본 확대';img.style.cursor='zoom-in';canvas.width=canvas.height=1;
+     img.onclick=()=>safe(async()=>{const t=ctx.pdfjsLib.getDocument({data:new Uint8Array(await f.file.arrayBuffer())});try{const pdf=await t.promise,p=await pdf.getPage(n),v=p.getViewport({scale:1.4}),c=document.createElement('canvas');c.width=Math.ceil(v.width);c.height=Math.ceil(v.height);await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise;const modal=document.createElement('div');modal.className='page-zoom-overlay';const close=document.createElement('button');close.className='btn primary';close.textContent='닫기';modal.append(close,c);document.body.append(modal);modal.onclick=()=>modal.remove();}finally{await t.destroy();}});
      const label=document.createElement('strong');label.textContent=n+'쪽';
      const btn=document.createElement('button');btn.className='btn secondary';btn.type='button';
      const paint=()=>{btn.textContent=f.excluded.includes(n)?'복원':'페이지 삭제';row.style.opacity=f.excluded.includes(n)?'0.55':'1'};
