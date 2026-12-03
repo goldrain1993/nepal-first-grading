@@ -21,11 +21,14 @@ function openAiFailure(e,task){
  return new HttpsError('unavailable',task+' 실패: AI 서버 통신 오류가 발생했습니다. Firebase 함수 로그를 확인하세요.');
 }
 
-exports.gradeAnswerV2=onCall({region:'asia-northeast3',memory:'512MiB',timeoutSeconds:120,maxInstances:2,secrets:[OPENAI_API_KEY]},async request=>{
+const GRADING_BUILD='2026-12-03-v3';
+const gradingOptions={region:'asia-northeast3',memory:'512MiB',timeoutSeconds:120,maxInstances:2,secrets:[OPENAI_API_KEY]};
+const gradeAnswerHandler=async request=>{
   if(!request.auth?.uid)throw new HttpsError('unauthenticated','교사 로그인이 필요합니다.');
   const firebaseDb=admin.firestore();
   const teacher=await firebaseDb.doc(`teachers/${request.auth.uid}`).get();
   if(!teacher.exists)throw new HttpsError('permission-denied','등록된 교사만 AI 채점할 수 있습니다.');
+  if(request.data?.versionCheck===true)return {ok:true,gradingVersion:3,build:GRADING_BUILD};
   const {submissionId,images}=request.data||{};
   if(typeof submissionId!=='string'||!/^[-a-f0-9]{30,60}$/i.test(submissionId))throw new HttpsError('invalid-argument','학생 답안 ID가 올바르지 않습니다.');
   const sref=firebaseDb.doc(`submissions/${submissionId}`),snap=await sref.get();
@@ -83,7 +86,7 @@ exports.gradeAnswerV2=onCall({region:'asia-northeast3',memory:'512MiB',timeoutSe
        throw new HttpsError('failed-precondition','재채점 중 답안이 변경되거나 점수가 확정되었습니다. AI 결과를 저장하지 않았습니다.');
      tx.update(sref,fields);
    });
-   const auditFields={aiChecks:checks,aiReviewReasons:reviewReasons,
+   const auditFields={aiChecks:checks,aiReviewReasons:reviewReasons,aiGradingVersion:3,aiGradingBuild:GRADING_BUILD,
      aiSummary:clean(result.summary,2500),
      aiUncertain:Array.isArray(result.uncertain_fields)?result.uncertain_fields.slice(0,12).map(v=>clean(v,200)):[],
      recognizedNo,recognizedName,recognizedConfidence:confidence,
@@ -91,11 +94,13 @@ exports.gradeAnswerV2=onCall({region:'asia-northeast3',memory:'512MiB',timeoutSe
      testValueChecks:testChecks,aiError:'',updatedAt:admin.firestore.FieldValue.serverTimestamp()};
    if(reviewReasons.length){
      await commitIfUnfinalized({...auditFields,aiCandidateGrade:grades,aiStatus:'교사 확인 필요'});
-     return {ok:true,gradingVersion:3,reviewRequired:true,reviewReasons,identity:{number:recognizedNo,name:recognizedName,confidence,match:numMatches&&nameMatches}};
+     return {ok:true,gradingVersion:3,build:GRADING_BUILD,reviewRequired:true,reviewReasons,identity:{number:recognizedNo,name:recognizedName,confidence,match:numMatches&&nameMatches}};
    }
    await commitIfUnfinalized({...auditFields,aiGrade:grades,aiCandidateGrade:null,aiStatus:'AI 완료'});
-   return {ok:true,gradingVersion:3,reviewRequired:false,identity:{number:recognizedNo,name:recognizedName,confidence,match:numMatches&&nameMatches},grades};
-});
+   return {ok:true,gradingVersion:3,build:GRADING_BUILD,reviewRequired:false,identity:{number:recognizedNo,name:recognizedName,confidence,match:numMatches&&nameMatches},grades};
+};
+exports.gradeAnswerV2=onCall(gradingOptions,gradeAnswerHandler);
+exports.gradeAnswerV3=onCall(gradingOptions,gradeAnswerHandler);
 
 
 // 학생 이름이 있는 첫 장과 STEP을 이미지에서 판독하는 AI 페이지 분류기.
