@@ -294,7 +294,7 @@ function renderResults(){
  <div class="sub-actions">
  ${button('aiBatchPending','AI 미채점·오류만 실행 ('+aiPending.length+'명)')}
  ${button('aiBatchAll','선택 반 AI 전체 재채점 ('+aiAll.length+'명)')}
- ${button('aiBatchStop','진행 중인 AI 채점 중단')}</div>
+ ${button('aiBatchStop','진행 중인 AI 채점 중단')}${button('gradingServerCheck','채점 서버 버전 확인')}</div>
  <p class="help-text" id="aiBatchStatus" role="status">${taskLabel}</p>
  <p class="thin-note">확정된 답안은 제외됩니다. 한 학생씩 순서대로 처리하며, 진행 중에는 이 브라우저 탭을 닫지 마세요. 중단해도 이미 완료된 학생의 AI 결과는 유지됩니다.</p>
  </div>
@@ -321,6 +321,7 @@ function renderResults(){
  
  $('aiBatchPending').onclick=()=>safe(()=>runAiBatch(aiClassNo,'pending'));
  $('aiBatchAll').onclick=()=>safe(()=>runAiBatch(aiClassNo,'all'));
+ $('gradingServerCheck').onclick=()=>safe(async()=>{const v=await verifyGradingServer();toast('최신 AI 채점 서버 정상 연결: '+v.build);});
  $('aiBatchStop').onclick=()=>{if(aiBatchTask?.running){aiBatchTask.stop=true;aiBatchTask.message='중단 요청됨. 현재 학생의 AI 분석이 끝나면 멈춥니다.';renderResults();}};
  document.querySelectorAll('.aiSingleGrade').forEach(btn=>btn.onclick=()=>safe(async()=>{
   if(aiBatchTask?.running)throw Error('반별 AI 채점 중입니다. 끝난 후 개별 실행하세요.');
@@ -399,6 +400,7 @@ async function runAiBatch(classValue,mode,selectedIds=[]){
  const ids=candidates.map(s=>s.id);
  if(ids.length!==latest.length||ids.some(id=>!latest.some(x=>x.id===id)))
   throw Error('학생 채점 상태가 변경됐습니다. 학생을 다시 선택해 주세요.');
+ await verifyGradingServer();
  aiBatchTask={running:true,stop:false,classNo,classLabel,mode,total:ids.length,
   processed:0,completed:0,reviewed:0,skipped:0,failed:[],current:'',message:''};
  if(ui.page==='results')renderResults();
@@ -537,21 +539,32 @@ async function renderGrade(){const s=state.submissions.find(x=>x.id===ui.detailI
 function readGradeForm(){return Object.fromEntries(AREA_KEYS.map(a=>{const el=[...document.querySelectorAll('.level-pick')].find(x=>x.dataset.area===a);const reason=[...document.querySelectorAll('.reason-input')].find(x=>x.dataset.area===a);return [a,{level:el.value,reason:reason.value.trim()}]}))}
 function updateLiveScore(){const points=score(readGradeForm(),state.rubric);AREA_KEYS.forEach(a=>$(`points-${a}`).textContent=`${points[a]}점`);$('totalPoints').innerHTML=`${points.total}<small style="font-size:13px"> / 100점</small>`}
 async function renderAiImages(sub){const pdf=await loadPdf(sub);const images=[];for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n);const base=page.getViewport({scale:1}),scale=Math.min(1.8,1260/base.width,1750/base.height),vp=page.getViewport({scale});const canvas=document.createElement('canvas');canvas.width=Math.floor(vp.width);canvas.height=Math.floor(vp.height);await page.render({canvasContext:canvas.getContext('2d'),canvas,viewport:vp}).promise;images.push(canvas.toDataURL('image/jpeg',0.72));canvas.width=1;canvas.height=1;}return images;}
+async function verifyGradingServer(){
+ const callable=httpsCallable(functions,'gradeAnswerV3',{timeout:20000});
+ let response;
+ try{response=await callable({versionCheck:true});}
+ catch(e){throw Error('최신 AI 채점 서버 V3 연결 실패. Firebase에서 gradeAnswerV3를 배포했는지 확인하세요. 학생 PDF·점수는 변경되지 않았습니다. ('+String(e?.code||e?.message||e)+')');}
+ const v=response.data;
+ if(v?.gradingVersion!==3||v?.build!=='2026-12-03-v3')throw Error('AI 채점 서버 버전 불일치: V3 배포가 필요합니다. 학생 PDF·점수는 변경되지 않았습니다.');
+ return v;
+}
 async function analyzeSubmission(sid,opts={}){
  if(aiBatchTask?.running&&!opts.fromBatch)throw Error('반별 AI 재채점이 진행 중입니다. 완료 후 개별 AI 채점을 실행하세요.');
  const sub=state.submissions.find(s=>s.id===sid);
  if(!sub)throw Error('학생 답안을 찾지 못했습니다.');
  if(sub.status!=='ready')throw Error('PDF 저장이 완료되지 않았습니다.');
  if(sub.finalized)throw Error('점수가 확정된 학생은 AI 재채점을 할 수 없습니다. 먼저 개별 확정을 취소하세요.');
+ if(!opts.fromBatch)await verifyGradingServer();
  await updateDoc(doc(db,'submissions',sid),{aiStatus:'AI 분석 중',aiError:'',reviewDecision:null,updatedAt:serverTimestamp()});
  try{
   const images=await renderAiImages(sub); // Firebase Storage에 이미 등록된 PDF를 읽음
-  const callable=httpsCallable(functions,'gradeAnswerV2',{timeout:120000});
+  const callable=httpsCallable(functions,'gradeAnswerV3',{timeout:120000});
   const response=await callable({submissionId:sid,images});
+  if(response.data?.gradingVersion!==3||response.data?.build!=='2026-12-03-v3')throw Error('채점 서버 응답 버전 불일치');
   await loadAll();
    return {reviewRequired:!!response.data?.reviewRequired};
  }catch(e){
-  const detail=e?.code==='functions/not-found'?'새 AI 채점 함수 gradeAnswerV2가 아직 Firebase에 배포되지 않았습니다. 먼저 서버 함수를 배포해야 합니다.':String(e?.message||e).slice(0,240);
+  const detail=e?.code==='functions/not-found'?'최신 AI 채점 함수 gradeAnswerV3가 아직 Firebase에 배포되지 않았습니다. 먼저 서버 함수를 배포해야 합니다.':String(e?.message||e).slice(0,240);
   await updateDoc(doc(db,'submissions',sid),{aiStatus:'AI 오류',aiError:detail,updatedAt:serverTimestamp()});
   throw Error('AI 채점 실패: '+detail+'. 기존 AI 제안과 교사 저장 점수는 유지했습니다.');
  }
