@@ -6,3 +6,6 @@ export function aiStatusDisplay(s){
   return '교사 평가 선택 완료';
  return s?.aiStatus||'AI 미실행';
 }
+
+// Use the effective displayed status, not the original AI status after teacher confirmation.
+export function needsAiAttention(s){return ['AI 오류','교사 확인 필요'].includes(aiStatusDisplay(s));}
