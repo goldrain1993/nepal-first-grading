@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {aiStatusDisplay,needsAiAttention} from '../docs/teacher-status.mjs';
+import {aiStatusDisplay,needsAiAttention,matchesAiStatusFilter} from '../docs/teacher-status.mjs';
 
 const base={aiStatus:'교사 확인 필요',finalized:false,teacherGrade:{data:{level:'상'}},pointsSnapshot:{points:{total:100}}};
 assert.equal(aiStatusDisplay(base),'교사 확인 필요');
@@ -19,3 +19,19 @@ assert.equal(needsAiAttention({...base,reviewDecision:{type:'positive'}}),false)
 assert.equal(needsAiAttention({...base,aiStatus:'AI 미실행'}),false);
 assert.equal(needsAiAttention({}),false);
 console.log('통과: AI 오류·교사 확인 필요 상태 필터');
+
+const err={aiStatus:'AI 오류'}, done={aiStatus:'AI 완료'}, confirmed={...base,finalized:true}, selected={...base,reviewDecision:{type:'positive'}};
+assert.equal(matchesAiStatusFilter(err,'error'),true);
+assert.equal(matchesAiStatusFilter(base,'error'),false);
+assert.equal(matchesAiStatusFilter(base,'review'),true);
+assert.equal(matchesAiStatusFilter(err,'review'),false);
+assert.equal(matchesAiStatusFilter(err,'attention'),true);
+assert.equal(matchesAiStatusFilter(base,'attention'),true);
+assert.equal(matchesAiStatusFilter(done,'attention'),false);
+assert.equal(matchesAiStatusFilter(confirmed,'review'),false);
+assert.equal(matchesAiStatusFilter(selected,'review'),false);
+assert.equal(matchesAiStatusFilter(done,'all'),true);
+assert.equal(matchesAiStatusFilter(confirmed,'all'),true);
+assert.equal(matchesAiStatusFilter({},'all'),true);
+assert.equal(matchesAiStatusFilter({},'error'),false);
+console.log('통과: 전체·통합·AI 오류·교사 확인 필요 개별 필터');

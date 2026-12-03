@@ -9,3 +9,11 @@ export function aiStatusDisplay(s){
 
 // Use the effective displayed status, not the original AI status after teacher confirmation.
 export function needsAiAttention(s){return ['AI 오류','교사 확인 필요'].includes(aiStatusDisplay(s));}
+
+export function matchesAiStatusFilter(s,filter='all'){
+ if(filter==='all')return true;
+ if(filter==='attention')return needsAiAttention(s);
+ if(filter==='error')return aiStatusDisplay(s)==='AI 오류';
+ if(filter==='review')return aiStatusDisplay(s)==='교사 확인 필요';
+ return false;
+}
