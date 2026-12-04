@@ -7,7 +7,7 @@ import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38
 import {firebaseConfig} from './firebase-config.js';
 import {readSchoolExcel,downloadSchoolExcelTemplate} from './roster-excel.mjs?v=3';
 import {renderFlexibleUpload} from './flexible-upload.mjs?v=22';
-import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
+import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=3';
 import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 import {aiStatusDisplay,matchesAiStatusFilter} from './teacher-status.mjs?v=3';
 import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=5';
@@ -291,8 +291,8 @@ function renderResults(){
   :bulk.blockers.length
    ?'일괄 확정 대기: '+bulk.blockers.join(' / ')+skippedText
    :bulk.pending.length
-    ?bulk.classNo+'반 AI 채점 완료·미확정 '+bulk.pending.length+'명 일괄 확정 가능. 첫 장 확인은 선택사항이며 기존 교사 점수는 유지합니다.'+skippedText
-    :'해당 반에 일괄 확정 가능한 AI 완료·미확정 학생이 없습니다.'+skippedText;
+    ?bulk.classNo+'반 AI 채점·교사 평가 선택 완료·미확정 '+bulk.pending.length+'명 일괄 확정 가능. 첫 장 확인은 선택사항이며 기존 교사 점수는 유지합니다.'+skippedText
+    :'해당 반에 일괄 확정 가능한 AI 완료 또는 교사 평가 선택 완료 학생이 없습니다.'+skippedText;
  main(heading('GRADING STATUS','채점 현황','저장된 PDF를 다시 올리지 않고 AI 채점만 실행할 수 있습니다. AI 점수는 제안이며 교사 점수와 별도로 관리됩니다.',button('exportCsv','CSV 성적 내려받기','primary'))+
  `<div class="panel"><div class="panel-head"><h2>01. 저장된 PDF의 AI 채점·재채점</h2></div>
  <p class="help-text">먼저 아래의 학급을 선택하세요. PDF 등록과 AI 채점은 분리되어 있습니다. AI 채점할 때만 학생별 PDF 이미지가 OpenAI API에 전송되며 요청마다 비용이 발생합니다. 교사가 저장하거나 확정한 점수는 AI 재채점으로 변경되지 않습니다.</p>
@@ -345,20 +345,20 @@ function renderResults(){
 
  $('bulkFinalizeClass').disabled=!bulk?.ready||running;
  $('bulkFinalizeClass').title=bulk?.ready
-  ?'AI 채점 완료된 미확정 학생만 확정합니다. 첫 장 확인은 필요하지 않으며 교사 저장 점수를 우선합니다.'
-  :'AI 완료·미확정 학생이 있을 때 사용할 수 있습니다. 교사 확인 필요 학생은 개별 검토 대상입니다.';
+  ?'AI 채점 완료 또는 교사 평가 선택 완료인 미확정 학생을 확정합니다. 교사 저장 점수를 우선합니다.'
+  :'AI 완료 또는 교사 평가 선택 완료인 미확정 학생이 있을 때 사용할 수 있습니다. 미선택 검토 대상은 제외합니다.';
  $('bulkFinalizeClass').onclick=()=>safe(async()=>{
   if(ui.resultsClass==='all')throw Error('일괄 확정할 반을 먼저 선택하세요.');
   if(aiBatchTask?.running||bulkTeacherBusy)throw Error('다른 일괄 작업 진행 중에는 점수를 확정할 수 없습니다.');
   const classNo=Number(ui.resultsClass);
   await loadAll();
   const current=checkClassBulkFinalize(classNo,state.classes,state.roster,state.submissions,state.rubric);
-  if(!current.ready)throw Error(current.blockers.length?current.blockers.join(' / '):'일괄 확정할 AI 완료·미확정 학생이 없습니다.');
+  if(!current.ready)throw Error(current.blockers.length?current.blockers.join(' / '):'일괄 확정할 AI 완료 또는 교사 평가 선택 완료 학생이 없습니다.');
   const skipped=current.skipped;
   const identityUnchecked=current.pending.filter(s=>!s.identityConfirmed).length;
   const aiToApprove=current.pending.filter(s=>s.needsGradeWrite).length;
-  if(!await ask('AI 완료 학생 점수 일괄 확정',
-   classNo+'반 AI 완료·미확정 '+current.pending.length+'명을 확정합니다. '+
+  if(!await ask('채점 완료 학생 점수 일괄 확정',
+   classNo+'반 채점 완료·미확정 '+current.pending.length+'명을 확정합니다. '+
    '이미 저장된 교사 점수는 그대로 사용하며, 교사 점수가 없는 '+aiToApprove+'명은 AI 채점 제안을 이번 승인으로 교사 점수에 저장합니다. '+
    '첫 장 미확인 '+identityUnchecked+'명의 확인 기록은 미확인 상태로 유지합니다. '+
    '교사 확인 필요 '+skipped.needsReview+'명 및 AI 미완료 '+skipped.notAiComplete+'명 등은 제외됩니다. '+
