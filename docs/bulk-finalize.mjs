@@ -50,7 +50,7 @@ export function checkClassBulkFinalize(classNo,classes,roster,submissions,rubric
    skipped.invalidGrade++;continue;
   }
   const snapshot=teacherSaved&&saved?s.pointsSnapshot:{rubric:scoringRubric,points};
-  pending.push({id:s.id,assignedNo:s.assignedNo,identityConfirmed:!!s.identityConfirmed,
+  pending.push({id:s.id,classNo:n,assignedNo:s.assignedNo,identityConfirmed:!!s.identityConfirmed,
    grade,pointsSnapshot:snapshot,needsGradeWrite:!teacherSaved||!saved,
    gradeSource:reviewApproved?'teacher_review_approved':teacherSaved?'teacher_saved':'ai_approved_bulk'});
  }
@@ -62,4 +62,18 @@ export function checkClassBulkFinalize(classNo,classes,roster,submissions,rubric
   submitted:source.length,confirmed:source.filter(s=>s.identityConfirmed).length,
   graded:source.filter(s=>!!s.teacherGrade).length,finalized:source.filter(s=>s.finalized).length,
   pending,total:pending.reduce((sum,s)=>sum+s.pointsSnapshot.points.total,0),skipped,blockers,signature};
+}
+
+export function checkScopeBulkFinalize(scope,classes,roster,submissions,rubric){
+ if(scope!=='all')return checkClassBulkFinalize(Number(scope),classes,roster,submissions,rubric);
+ const parts=classes.map(c=>checkClassBulkFinalize(c.classNo,classes,roster,submissions,rubric));
+ const skipped={notReady:0,notAiComplete:0,needsReview:0,invalidGrade:0,unregistered:0};
+ for(const p of parts)for(const key of Object.keys(skipped))skipped[key]+=p.skipped[key];
+ const known=new Set(classes.map(c=>c.classNo));
+ skipped.unregistered+=submissions.filter(s=>!s.finalized&&!known.has(s.classNo)).length;
+ const pending=parts.flatMap(p=>p.pending.map(s=>({...s,classNo:p.classNo})));
+ const blockers=parts.flatMap(p=>p.blockers.map(b=>p.classNo+'반: '+b));
+ return {ready:!blockers.length&&pending.length>0,classNo:'all',pending,skipped,blockers,
+ total:pending.reduce((n,s)=>n+s.pointsSnapshot.points.total,0),
+ signature:JSON.stringify(parts.map(p=>[p.classNo,p.signature]).sort((a,b)=>a[0]-b[0]))};
 }
