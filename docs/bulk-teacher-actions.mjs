@@ -8,11 +8,12 @@ export function planBulkTeacherActions(state,scope,mode){
  const counts=new Map();
  for(const s of rows){const k=s.classNo+':'+s.assignedNo;counts.set(k,(counts.get(k)||0)+1);}
  const targets=[],skipped={finalized:0,notReady:0,already:0,invalidAssignment:0,noChoice:0,teacherSaved:0,notReview:0};
+ const excludedPending={finalized:0,notReady:0,invalidAssignment:0};
  for(const s of rows){
-  if(s.finalized){skipped.finalized++;continue;}
-  if(s.status!=='ready'||s.aiStatus==='AI 분석 중'){skipped.notReady++;continue;}
+  if(s.finalized){skipped.finalized++;if(!s.identityConfirmed)excludedPending.finalized++;continue;}
+  if(s.status!=='ready'||s.aiStatus==='AI 분석 중'){skipped.notReady++;if(!s.identityConfirmed)excludedPending.notReady++;continue;}
   const k=s.classNo+':'+s.assignedNo;
-  if(!classes.get(s.classNo)?.has(s.assignedNo)||!roster.has(k)||counts.get(k)!==1){skipped.invalidAssignment++;continue;}
+  if(!classes.get(s.classNo)?.has(s.assignedNo)||!roster.has(k)||counts.get(k)!==1){skipped.invalidAssignment++;if(!s.identityConfirmed)excludedPending.invalidAssignment++;continue;}
   if(mode==='identity'){
    if(s.identityConfirmed){skipped.already++;continue;}
    targets.push({row:s,name:roster.get(k),aiWarning:s.identityStatus==='AI 불일치'});
@@ -25,7 +26,7 @@ export function planBulkTeacherActions(state,scope,mode){
    targets.push({row:s,name:roster.get(k),choices});
   }
  }
- return {targets,skipped};
+ return {targets,skipped,excludedPending};
 }
 export function sameBulkTarget(before,after,mode){
  if(!after||after.status!=='ready'||after.finalized||after.aiStatus==='AI 분석 중')return false;
