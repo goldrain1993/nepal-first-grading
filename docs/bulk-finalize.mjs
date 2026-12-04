@@ -1,4 +1,5 @@
 import {activeNumbers,score} from './core.mjs?v=3';
+import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 
 // 학급 전체 등록을 강제하지 않고, AI 채점이 끝난 미확정 학생만 대상으로 한다.
 // 첫 장 신원 확인은 선택사항이며, 교사 검토가 필요한 AI 결과는 제외한다.
@@ -20,10 +21,19 @@ export function checkClassBulkFinalize(classNo,classes,roster,submissions,rubric
  for(const s of source){
   if(s.finalized)continue;
   if(s.status!=='ready'){skipped.notReady++;continue;}
-  if(s.aiStatus==='교사 확인 필요'||(Array.isArray(s.aiReviewReasons)&&s.aiReviewReasons.length)){
-   skipped.needsReview++;continue;
-  }
-  if(s.aiStatus!=='AI 완료'||!s.aiGrade){skipped.notAiComplete++;continue;}
+  let reviewApproved=false;
+  if(s.aiStatus==='교사 확인 필요'){
+   const d=s.reviewDecision,stored=s.pointsSnapshot;
+   if(d&&['positive','negative'].includes(d.type)&&s.teacherGrade&&stored?.rubric&&stored?.points){
+    try{
+     const choices=teacherReviewChoices(s,stored.rubric),picked=choices?.[d.type];
+     reviewApproved=!!picked&&d.area===choices.area&&d.level===picked.level&&d.total===picked.points.total&&
+      sameReviewData(s.teacherGrade,picked.grade)&&sameReviewData(stored.points,picked.points);
+    }catch{}
+   }
+   if(!reviewApproved){skipped.needsReview++;continue;}
+  }else if(Array.isArray(s.aiReviewReasons)&&s.aiReviewReasons.length){skipped.needsReview++;continue;}
+  if(!reviewApproved&&(s.aiStatus!=='AI 완료'||!s.aiGrade)){skipped.notAiComplete++;continue;}
   if(!enrolled.has(s.assignedNo)||!registered.has(s.assignedNo)){
    skipped.unregistered++;continue;
   }
@@ -42,7 +52,7 @@ export function checkClassBulkFinalize(classNo,classes,roster,submissions,rubric
   const snapshot=teacherSaved&&saved?s.pointsSnapshot:{rubric:scoringRubric,points};
   pending.push({id:s.id,assignedNo:s.assignedNo,identityConfirmed:!!s.identityConfirmed,
    grade,pointsSnapshot:snapshot,needsGradeWrite:!teacherSaved||!saved,
-   gradeSource:teacherSaved?'teacher_saved':'ai_approved_bulk'});
+   gradeSource:reviewApproved?'teacher_review_approved':teacherSaved?'teacher_saved':'ai_approved_bulk'});
  }
  const blockers=[];
  if(duplicateNumbers.size)blockers.push('학생 번호 중복 '+[...duplicateNumbers].sort((a,b)=>a-b).join(', ')+'번: 답안을 먼저 확인하세요.');
