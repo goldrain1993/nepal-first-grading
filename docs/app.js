@@ -10,7 +10,8 @@ import {renderFlexibleUpload} from './flexible-upload.mjs?v=22';
 import {aiSuggestedPoints,aiGradingCandidates} from './ai-grading-batch.mjs?v=2';
 import {teacherReviewChoices,sameReviewData} from './teacher-review-choices.mjs?v=2';
 import {aiStatusDisplay,matchesAiStatusFilter} from './teacher-status.mjs?v=3';
-import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=4';
+import {checkClassBulkFinalize} from './bulk-finalize.mjs?v=5';
+import {planBulkTeacherActions,sameBulkTarget} from './bulk-teacher-actions.mjs?v=1';
 import {AREA_KEYS,LEVELS,DEFAULT_RUBRIC,escapeHtml as esc,score,verifyRubric,assertClass,activeNumbers,parseMissingNumbers,genderRangesForClass,rangesForPages,parseCsv,toCsv,mergeRosterImport,planRosterDeletion} from './core.mjs?v=3';
 
 const $=id=>document.getElementById(id);
@@ -19,6 +20,7 @@ const state={classes:[],roster:[],batches:[],submissions:[],rubric:structuredClo
 const pdfCache=new Map();
 let app,auth,db,storage,functions,teacher=null;
 let aiBatchTask=null;
+let bulkTeacherBusy=false;
 const selectedResultIds=new Set();
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
 const labelFor={dashboard:'대시보드',upload:'PDF 업로드',results:'채점 현황',roster:'학생 명단',settings:'설정',grade:'답안 검토 및 채점'};
@@ -269,7 +271,10 @@ function renderResults(){
  const selectedIds=selectable.filter(s=>selectedResultIds.has(s.id)).map(s=>s.id);
  const aiPending=aiClassNo?aiGradingCandidates(state.submissions,aiClassNo,'pending',state.rubric):[];
  const aiAll=aiClassNo?aiGradingCandidates(state.submissions,aiClassNo,'all',state.rubric):[];
- const running=!!aiBatchTask?.running;
+ const running=!!aiBatchTask?.running||bulkTeacherBusy;
+ const identityPlan=planBulkTeacherActions(state,ui.resultsClass,'identity');
+ const positivePlan=planBulkTeacherActions(state,ui.resultsClass,'positive');
+ const scopeLabel=ui.resultsClass==='all'?'전체':ui.resultsClass+'반';
  const taskLabel=aiBatchTask
   ?(aiBatchTask.running?'진행 중':'작업 종료')+' · '+aiBatchTask.classLabel+' · '+aiBatchTask.processed+'/'+aiBatchTask.total+'명 처리'
    +(aiBatchTask.failed.length?' · 실패 '+aiBatchTask.failed.length+'명':'')
@@ -298,9 +303,13 @@ function renderResults(){
  <p class="help-text" id="aiBatchStatus" role="status">${taskLabel}</p>
  <p class="thin-note">확정된 답안은 제외됩니다. 한 학생씩 순서대로 처리하며, 진행 중에는 이 브라우저 탭을 닫지 마세요. 중단해도 이미 완료된 학생의 AI 결과는 유지됩니다.</p>
  </div>
- <div class="panel"><div class="panel-head"><h2>02. 학생별 결과</h2><div class="toolbar"><select class="control" id="resultClass">${optsClass(ui.resultsClass,true)}</select>${button('refreshResults','새로고침')}${button('bulkFinalizeClass','미확정 학생 일괄 확정','primary')}${button('deleteBatchBtn','업로드 묶음 삭제')}</div></div><p class="help-text" id="bulkFinalizeHint">${esc(bulkHint)}</p><div class="sub-actions student-select-actions">${statusButtons}</div><div class="sub-actions student-select-actions">${button('selectAllResultStudents','전체선택')}${button('clearSelectedResultStudents','전체해제')}${button('gradeSelectedStudents','선택한 학생 AI 재채점 ('+selectedIds.length+'명)','primary')}</div><div class="result-stats" style="margin-bottom:15px">표시 ${rows.length}/${classRows.length}명 · 선택 ${selectedIds.length}명 · 확정 ${rows.filter(s=>s.finalized).length}명 · 확인 대기 ${rows.filter(s=>!s.identityConfirmed).length}명</div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="selectAllStudents" aria-label="표시된 학생 전체선택" ${selectable.length&&selectedIds.length===selectable.length?'checked':''} ${!selectable.length||running?'disabled':''}></th><th>학급</th><th>번호</th><th>이름</th><th>첫 장 확인</th><th>AI 상태</th><th>AI 제안 점수</th><th>교사 저장 점수</th><th>확정</th><th></th></tr></thead><tbody>${rows.map(s=>{const points=submissionGrade(s);return `<tr><td><input type="checkbox" class="resultSelect" data-id="${s.id}" aria-label="${s.classNo}반 ${s.assignedNo}번 선택" ${selectedResultIds.has(s.id)?'checked':''} ${s.finalized||s.status!=='ready'||running?'disabled':''}></td><td>${s.classNo}반</td><td><strong>${s.assignedNo}번</strong></td><td>${esc(studentName(s.classNo,s.assignedNo))}</td><td>${badge(s.identityConfirmed?'success':'warning',s.identityConfirmed?'교사 확인':'확인 필요')}</td><td>${aiStatusBadge(s)}</td><td>${aiSuggestedPoints(s,state.rubric)?`<strong>${aiSuggestedPoints(s,state.rubric).total}점</strong>`:'—'}</td><td>${points?`<strong>${points.total}점</strong>`:'—'}</td><td>${badge(s.finalized?'success':'warning',s.finalized?'확정':'미확정')}</td><td><button class="btn link openSub" data-id="${s.id}">답안 검토</button><button class="btn link aiSingleGrade" data-id="${s.id}" ${s.finalized||s.status!=='ready'||running?'disabled':''}>AI ${s.aiGrade?'재채점':'채점'}</button></td></tr>`}).join('')||'<tr><td colspan="10" class="centered muted">'+(ui.aiStatusFilter!=='all'?'선택한 AI 상태에 해당하는 학생이 없습니다.':'해당 학생 답안이 없습니다.')+'</td></tr>'}</tbody></table></div></div><div class="panel"><div class="panel-head"><h2>PDF 업로드 묶음</h2></div>${batchTable(state.batches.filter(b=>ui.resultsClass==='all'||b.classNo===Number(ui.resultsClass)))}</div>`);
+ <div class="panel"><div class="panel-head"><h2>02. 학생별 결과</h2><div class="toolbar"><select class="control" id="resultClass">${optsClass(ui.resultsClass,true)}</select>${button('refreshResults','새로고침')}${button('bulkFinalizeClass','미확정 학생 일괄 확정','primary')}${button('deleteBatchBtn','업로드 묶음 삭제')}</div></div><p class="help-text" id="bulkFinalizeHint">${esc(bulkHint)}</p><div class="sub-actions student-select-actions">${button('bulkIdentity',scopeLabel+' 이름 일괄 확인 ('+identityPlan.targets.length+'명)','primary')}${button('bulkPositive',scopeLabel+' 긍정적 평가 일괄 선택 ('+positivePlan.targets.length+'명)','primary')}</div><p class="thin-note">미확정 학생만 대상입니다. AI 상태 필터와 체크박스와 무관하게 선택한 학급 전체를 처리합니다. 긍정적 평가안은 학생별 기존 제안 점수를 저장하며, 기존 교사 점수·확정 점수와 별도 평가안이 없는 학생은 유지합니다.</p><div class="sub-actions student-select-actions">${statusButtons}</div><div class="sub-actions student-select-actions">${button('selectAllResultStudents','전체선택')}${button('clearSelectedResultStudents','전체해제')}${button('gradeSelectedStudents','선택한 학생 AI 재채점 ('+selectedIds.length+'명)','primary')}</div><div class="result-stats" style="margin-bottom:15px">표시 ${rows.length}/${classRows.length}명 · 선택 ${selectedIds.length}명 · 확정 ${rows.filter(s=>s.finalized).length}명 · 확인 대기 ${rows.filter(s=>!s.identityConfirmed).length}명</div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="selectAllStudents" aria-label="표시된 학생 전체선택" ${selectable.length&&selectedIds.length===selectable.length?'checked':''} ${!selectable.length||running?'disabled':''}></th><th>학급</th><th>번호</th><th>이름</th><th>첫 장 확인</th><th>AI 상태</th><th>AI 제안 점수</th><th>교사 저장 점수</th><th>확정</th><th></th></tr></thead><tbody>${rows.map(s=>{const points=submissionGrade(s);return `<tr><td><input type="checkbox" class="resultSelect" data-id="${s.id}" aria-label="${s.classNo}반 ${s.assignedNo}번 선택" ${selectedResultIds.has(s.id)?'checked':''} ${s.finalized||s.status!=='ready'||running?'disabled':''}></td><td>${s.classNo}반</td><td><strong>${s.assignedNo}번</strong></td><td>${esc(studentName(s.classNo,s.assignedNo))}</td><td>${badge(s.identityConfirmed?'success':'warning',s.identityConfirmed?'교사 확인':'확인 필요')}</td><td>${aiStatusBadge(s)}</td><td>${aiSuggestedPoints(s,state.rubric)?`<strong>${aiSuggestedPoints(s,state.rubric).total}점</strong>`:'—'}</td><td>${points?`<strong>${points.total}점</strong>`:'—'}</td><td>${badge(s.finalized?'success':'warning',s.finalized?'확정':'미확정')}</td><td><button class="btn link openSub" data-id="${s.id}">답안 검토</button><button class="btn link aiSingleGrade" data-id="${s.id}" ${s.finalized||s.status!=='ready'||running?'disabled':''}>AI ${s.aiGrade?'재채점':'채점'}</button></td></tr>`}).join('')||'<tr><td colspan="10" class="centered muted">'+(ui.aiStatusFilter!=='all'?'선택한 AI 상태에 해당하는 학생이 없습니다.':'해당 학생 답안이 없습니다.')+'</td></tr>'}</tbody></table></div></div><div class="panel"><div class="panel-head"><h2>PDF 업로드 묶음</h2></div>${batchTable(state.batches.filter(b=>ui.resultsClass==='all'||b.classNo===Number(ui.resultsClass)))}</div>`);
  
  document.querySelectorAll('[data-ai-filter]').forEach(btn=>btn.onclick=()=>{ui.aiStatusFilter=btn.dataset.aiFilter;selectedResultIds.clear();renderResults();});
+ $('bulkIdentity').disabled=running||!identityPlan.targets.length;
+ $('bulkPositive').disabled=running||!positivePlan.targets.length;
+ $('bulkIdentity').onclick=()=>safe(()=>runBulkTeacherAction('identity'));
+ $('bulkPositive').onclick=()=>safe(()=>runBulkTeacherAction('positive'));
  $('aiBatchPending').disabled=!aiClassNo||!aiPending.length||running;
  $('aiBatchAll').disabled=!aiClassNo||!aiAll.length||running;
  $('gradeSelectedStudents').disabled=!selectedIds.length||running;
@@ -317,14 +326,14 @@ function renderResults(){
    if(e.target.checked)selectedResultIds.add(el.dataset.id);else selectedResultIds.delete(el.dataset.id);
    renderResults();
  });
- $('aiBatchStop').disabled=!running;
+ $('aiBatchStop').disabled=!aiBatchTask?.running;
  
  $('aiBatchPending').onclick=()=>safe(()=>runAiBatch(aiClassNo,'pending'));
  $('aiBatchAll').onclick=()=>safe(()=>runAiBatch(aiClassNo,'all'));
  $('gradingServerCheck').onclick=()=>safe(async()=>{const v=await verifyGradingServer();toast('최신 AI 채점 서버 정상 연결: '+v.build);});
  $('aiBatchStop').onclick=()=>{if(aiBatchTask?.running){aiBatchTask.stop=true;aiBatchTask.message='중단 요청됨. 현재 학생의 AI 분석이 끝나면 멈춥니다.';renderResults();}};
  document.querySelectorAll('.aiSingleGrade').forEach(btn=>btn.onclick=()=>safe(async()=>{
-  if(aiBatchTask?.running)throw Error('반별 AI 채점 중입니다. 끝난 후 개별 실행하세요.');
+  if(aiBatchTask?.running||bulkTeacherBusy)throw Error('다른 일괄 작업이 진행 중입니다. 완료 후 개별 실행하세요.');
   const s=state.submissions.find(x=>x.id===btn.dataset.id);
   if(!s||s.status!=='ready'||s.finalized)throw Error('저장 완료된 미확정 학생 답안만 AI 분석할 수 있습니다.');
   if(!await ask('저장된 PDF AI 채점'+(s.aiGrade?' 다시 실행':''),
@@ -340,7 +349,7 @@ function renderResults(){
   :'AI 완료·미확정 학생이 있을 때 사용할 수 있습니다. 교사 확인 필요 학생은 개별 검토 대상입니다.';
  $('bulkFinalizeClass').onclick=()=>safe(async()=>{
   if(ui.resultsClass==='all')throw Error('일괄 확정할 반을 먼저 선택하세요.');
-  if(aiBatchTask?.running)throw Error('AI 채점 진행 중에는 점수를 확정할 수 없습니다.');
+  if(aiBatchTask?.running||bulkTeacherBusy)throw Error('다른 일괄 작업 진행 중에는 점수를 확정할 수 없습니다.');
   const classNo=Number(ui.resultsClass);
   await loadAll();
   const current=checkClassBulkFinalize(classNo,state.classes,state.roster,state.submissions,state.rubric);
@@ -378,8 +387,72 @@ function renderResults(){
  });
  $('resultClass').onchange=e=>{ui.resultsClass=e.target.value;selectedResultIds.clear();renderResults()};$('refreshResults').onclick=()=>nav('results');document.querySelectorAll('.openSub').forEach(el=>el.onclick=()=>{ui.detailId=el.dataset.id;ui.pdfPage=1;nav('grade')});document.querySelectorAll('[data-batch]').forEach(el=>el.onclick=()=>{ui.resultsClass=String(el.dataset.class);renderResults()});$('exportCsv').onclick=()=>exportCsv();
  $('deleteBatchBtn').onclick=()=>safe(async()=>{const list=state.batches.filter(b=>ui.resultsClass==='all'||b.classNo===Number(ui.resultsClass));if(!list.length)throw Error('삭제할 업로드 묶음이 없습니다.');const id=window.prompt('삭제할 업로드 묶음 ID를 입력하세요.\n'+list.map(b=>`${b.classNo}반 ${b.startNo}~${b.endNo}번 : ${b.id}`).join('\n'));if(!id)return;const target=state.batches.find(b=>b.id===id);if(!target)throw Error('일치하는 묶음이 없습니다.');const subs=state.submissions.filter(s=>s.batchId===id);if(subs.some(s=>s.finalized))throw Error('확정된 답안이 있습니다. 먼저 확정을 취소하세요.');if(!await ask('답안 완전 삭제',`${target.classNo}반 ${target.startNo}~${target.endNo}번의 PDF와 채점 기록을 완전히 삭제합니다. 복구할 수 없습니다.`,'삭제'))return;for(const s of subs){try{await deleteObject(ref(storage,s.pdfPath))}catch(e){if(e.code!=='storage/object-not-found')throw e;}await deleteDoc(doc(db,'submissions',s.id));}await deleteDoc(doc(db,'batches',id));toast('업로드 묶음을 삭제했습니다.');await nav('results')});}
+async function runBulkTeacherAction(mode){
+ if(bulkTeacherBusy||aiBatchTask?.running)throw Error('다른 일괄 작업이 진행 중입니다.');
+ if(!['identity','positive'].includes(mode))throw Error('일괄 작업 유형 오류');
+ const scope=ui.resultsClass,label=scope==='all'?'전체 학급':scope+'반';
+ bulkTeacherBusy=true;
+ if(ui.page==='results')renderResults();
+ let done=0,changed=0;
+ try{
+  await loadAll();
+  const plan=planBulkTeacherActions(state,scope,mode),rubric=structuredClone(state.rubric);
+  if(!plan.targets.length)throw Error('일괄 처리할 미확정 학생이 없습니다.');
+  const identity=mode==='identity';
+  const total=plan.targets.reduce((sum,t)=>sum+(t.choices?.positive.points.total||0),0);
+  const aiMismatch=plan.targets.filter(t=>t.aiWarning).length;
+  const title=identity?'이름 일괄 확인':'긍정적 평가 일괄 선택';
+  const message=label+' · 미확정 학생 '+plan.targets.length+'명. '+(identity
+   ?'현재 등록된 학급·번호·이름 배정을 교사가 일괄 승인합니다. 개별 PDF 열람을 했다는 기록은 만들지 않습니다. '+(aiMismatch?'AI 불일치 표시 '+aiMismatch+'명도 현재 배정이 맞다는 판단으로 승인합니다. ':'')+'점수는 변경하지 않습니다.'
+   :'교사 확인 필요 학생별 기존 긍정적 평가안의 점수와 근거를 그대로 저장합니다. 점수 합계 '+total+'점(학생별 합산). 별도 가산이나 만점 처리는 하지 않습니다. 기존 교사 점수 '+plan.skipped.teacherSaved+'명, 긍정·부정 평가안이 없는 '+plan.skipped.noChoice+'명은 제외합니다.')+
+   ' 이미 확정된 학생 '+plan.skipped.finalized+'명은 변경하지 않습니다. 명단 불일치·중복 배정 '+plan.skipped.invalidAssignment+'명도 제외합니다. 최종 점수 확정은 별도입니다.';
+  if(!await ask(title,message,title))return;
+  await loadAll();
+  const latest=planBulkTeacherActions(state,scope,mode),map=new Map(latest.targets.map(t=>[t.row.id,t]));
+  if(!identity&&!sameReviewData(state.rubric,rubric))throw Error('평가기준이 변경됐습니다. 다시 실행하세요.');
+  if(latest.targets.length!==plan.targets.length||plan.targets.some(t=>{
+   const n=map.get(t.row.id);return !n||t.name!==n.name||!sameBulkTarget(t,n.row,mode)||(!identity&&(!sameReviewData(t.choices.positive,n.choices.positive)||!sameReviewData(t.choices.negative,n.choices.negative)));
+  }))throw Error('확인 중 대상 학생 또는 채점 결과가 변경됐습니다. 다시 실행하세요.');
+  const uid=auth.currentUser?.uid||'';
+  for(let offset=0;offset<plan.targets.length;offset+=30){
+   const chunk=plan.targets.slice(offset,offset+30);
+   const outcome=await runTransaction(db,async tx=>{
+    const docs=await Promise.all(chunk.map(t=>tx.get(doc(db,'submissions',t.row.id))));
+    const rosterDocs=await Promise.all(chunk.map(t=>tx.get(doc(db,'roster',t.row.classNo+'-'+t.row.assignedNo))));
+    let count=0;
+    for(let i=0;i<chunk.length;i++){
+     const target=chunk[i],snap=docs[i],registered=rosterDocs[i];
+     if(!snap.exists()||!registered.exists()||registered.data().name!==target.name||!sameBulkTarget(target,snap.data(),mode))continue;
+     const row=snap.data(),refDoc=doc(db,'submissions',target.row.id);
+     if(identity){
+      tx.update(refDoc,{identityConfirmed:true,identityStatus:'교사 확인',identityConfirmationMethod:'teacher_bulk',identityConfirmedBy:uid,identityConfirmedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+     }else{
+      const choices=teacherReviewChoices(row,rubric);
+      if(!choices||!sameReviewData(choices.positive,target.choices.positive)||!sameReviewData(choices.negative,target.choices.negative))continue;
+      const decided=choices.positive;
+      tx.update(refDoc,{teacherGrade:decided.grade,pointsSnapshot:{rubric,points:decided.points},
+       reviewDecision:{type:'positive',area:choices.area,level:decided.level,total:decided.points.total,positiveTotal:choices.positive.points.total,negativeTotal:choices.negative.points.total,issue:choices.issue,reason:decided.explanation,reviewedBy:uid,chosenAt:serverTimestamp(),method:'teacher_bulk'},
+       updatedAt:serverTimestamp()});
+     }
+     count++;
+    }
+    return count;
+   });
+   done+=outcome;changed+=chunk.length-outcome;
+  }
+  toast(title+' '+done+'명 완료'+(changed?' · 중간 변경으로 '+changed+'명 제외':'')+'. 점수 최종 확정은 별도입니다.');
+ }catch(e){
+  if(done)throw Error('이미 처리된 '+done+'명은 유지됩니다. 나머지 처리 실패: '+e.message);
+  throw e;
+ }finally{
+  bulkTeacherBusy=false;
+  await loadAll();
+  if(ui.page==='results')renderResults();
+ }
+}
+
 async function runAiBatch(classValue,mode,selectedIds=[]){
- if(aiBatchTask?.running)throw Error('다른 AI 채점 작업이 진행 중입니다.');
+ if(aiBatchTask?.running||bulkTeacherBusy)throw Error('다른 AI 채점 작업이 진행 중입니다.');
  const classNo=classValue==='all'?'all':Number(classValue);
  if(classNo!=='all'&&(!Number.isInteger(classNo)||!cBy(classNo)))throw Error('채점할 학급을 먼저 선택하세요.');
  if(classNo==='all'&&mode!=='selected')throw Error('일괄 채점은 학급을 선택하세요.');
@@ -549,6 +622,7 @@ async function verifyGradingServer(){
  return v;
 }
 async function analyzeSubmission(sid,opts={}){
+ if(bulkTeacherBusy)throw Error('교사 일괄 확인 작업이 진행 중입니다.');
  if(aiBatchTask?.running&&!opts.fromBatch)throw Error('반별 AI 재채점이 진행 중입니다. 완료 후 개별 AI 채점을 실행하세요.');
  const sub=state.submissions.find(s=>s.id===sid);
  if(!sub)throw Error('학생 답안을 찾지 못했습니다.');
