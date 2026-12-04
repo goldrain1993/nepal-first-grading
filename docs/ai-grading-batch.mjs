@@ -16,6 +16,7 @@ export function aiGradingCandidates(submissions,classNo,mode,rubric,selectedIds=
   if((!allClasses&&s.classNo!==n)||s.status!=='ready'||s.finalized)return false;
   if(mode==='selected')return selected.has(s.id);
   if(mode==='all')return true;
+  if(s.aiStatus==='교사 확인 필요'&&s.reviewDecision&&s.teacherGrade&&s.pointsSnapshot)return false;
   return !s.aiGrade||s.aiStatus!=='AI 완료';
  }).sort((a,b)=>a.classNo-b.classNo||a.assignedNo-b.assignedNo);
 }
